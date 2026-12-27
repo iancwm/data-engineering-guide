@@ -50,7 +50,7 @@ Table: Four routes through this guide.
 | --- | --- |
 | Learn the field | Read linearly from Section 1. |
 | Build while learning | Run the companion quick start below now, then return to it at each section's capstone continuation. |
-| Use as a reference | Jump through the contents above, the glossary (Section 10), and each section's design checklist. |
+| Use as a reference | Find an explanation, exercise, and solution in the [task index](#sec10-task-index). Use the glossary for definitions. |
 | Explore finance data engineering | Follow the optional notes in Sections 2-9 and run the synthetic, offline labs in `companion/finance/`. |
 :::
 

@@ -209,7 +209,7 @@ Table: Governance and metadata tooling categories.
 | Glossary and metric layers | Standardize business meaning | semantic layers, BI metric stores, catalog glossaries |
 :::
 
-## Serving Data for Analytics, Machine Learning, and Applications
+## Serving Data for Analytics, Machine Learning, and Applications {#sec07-serving-contract}
 
 Serving is the final stage where data becomes available to consumers. Different consumers need different serving patterns.
 

@@ -217,6 +217,73 @@ your consumer response. Have a reader reproduce one query or compare one
 before/after result using your evidence alone.
 :::
 
+## Transfer Exercise: Repair a Retail Orders Dashboard {#sec09-retail-transfer}
+
+At 09:30 UTC on 8 September, the dashboard consumer asks whether yesterday's
+order total has changed. The retail producer sends a full replacement record
+for each revision. Every revision keeps the original `ordered_at`. The
+dashboard promises one row per UTC order day, with the count of distinct
+confirmed orders and the sum of their latest amounts in USD. The on-call
+engineer can replay a day from its retained deliveries. This four-delivery
+sample contains only confirmed orders. All times are UTC.
+
+::: {#tbl:sec09-retail-deliveries}
+Table: Sample order deliveries for 7 September.
+
+| Order / revision | Ordered on 7 Sep | Received | Amount (USD) |
+| --- | --- | --- | ---: |
+| A104 / 1 | 14:10 | 7 Sep 14:11 | 40 |
+| A104 / 1 | 14:10 | 7 Sep 14:13 | 40 |
+| B105 / 1 | 14:50 | 7 Sep 14:51 | 60 |
+| A104 / 2 | 14:10 | 8 Sep 09:00 | 35 |
+:::
+
+The routine job looks only at orders from 8 September. At production scale,
+one UTC order day holds one million deliveries at an average of 1 kB each.
+Use decimal units and a scan price of $0.80 per GB. The budget for this
+additional repair is $5. Assume partition pruning can confine the scan to
+one full order day. An alternative full refresh scans 30 days. Compare
+scan charges under the same replay rules and ignore other charges for
+this calculation.
+
+::: practice
+Use the [five diagnostic questions](#sec01-five-questions) to describe
+the raw, current-order, and served grains. Identify the clock and key
+that determine where the replacement belongs, what the dashboard was
+promised, and who acts on a late correction.
+
+Predict the 7 September order count and amount before and after the
+correction. Account for the duplicate and the superseded revision. Estimate
+the scan volume and cost for the targeted replay and the full refresh.
+Choose a repair that meets the budget. Explain what the on-call engineer
+should verify before telling the dashboard consumer that the day is repaired.
+Then compare your answer with the [worked solution](#sec09-retail-transfer-solution).
+:::
+
+## Worked Solution: Repair the Order Day {#sec09-retail-transfer-solution}
+
+**Grain and key.** Raw has four delivery attempts. The current table has
+one row per `order_id`, choosing the highest revision. The second delivery
+of A104 revision 1 repeats the `(order_id, revision)` and payload. Treat it
+as one revision while retaining both attempts. Revision 2 supersedes
+revision 1. The current table then has A104 at $35 and B105 at $60.
+
+**Clock and contract.** Receipt time explains why the repair is needed on
+8 September. Order time places the replacement on 7 September. The served
+row stays at two confirmed orders and changes from $100 to $95. From this
+sample, four delivery attempts account for one repeated delivery, one
+superseded revision, and two current orders. The count alone would miss
+the changed amount.
+
+**Owner and cost.** The on-call engineer replays the 7 September partition.
+One million times 1 kB gives 1 GB, or $0.80. Thirty days give 30 GB, or $24.
+Verify that the new daily row matches the sum for two distinct orders at
+their latest revisions. A repeat against the same input should still
+produce two and $95. After publication, the consumer can refresh the
+dashboard and confirm that the revised figure appears on 7 September.
+Escalate to the producer if revision ordering or payload identity violates
+the source contract.
+
 ## Milestone 7: Optional Specialization {#sec09-specialization}
 
 Choose one project extension after completing the generalist path.

@@ -67,7 +67,7 @@ WHERE event_date = :target_event_date;
 
 does not need every field in the trade record. A columnar engine can read only the `price` and `event_date` columns, skipping fields such as exchange, symbol, trade identifier, ingestion timestamp, and raw payload. The parameter represents a date in UTC; using a parameter keeps the example reproducible without tying it to the day on which the guide was written.
 
-## Distributed Storage, CAP, and PACELC
+## Distributed Storage, CAP, and PACELC {#sec03-distributed-storage}
 
 Distributed storage systems run across multiple machines. This gives scale and resilience, but it introduces unavoidable trade-offs.
 
@@ -79,11 +79,18 @@ replica:
 - availability requires each request at a non-failed replica to complete successfully;
 - a partition can prevent replicas from communicating long enough that they cannot coordinate a response.
 
-In practical distributed systems, partition tolerance is not optional. Networks fail. The real design question is how the system behaves when failure happens. Some systems favor consistency and may reject or delay operations rather than return stale data. Others favor availability and may accept temporary divergence, reconciling later.
+During a partition, an isolated replica can refuse a current-version read
+if it cannot establish that its view is current. Another endpoint can return
+a local snapshot and expose its age. Each endpoint makes a different promise
+about what a successful response means.
 
-PACELC extends the idea. If there is a partition, choose between availability and consistency. Else, during normal operation, choose between latency and consistency. This matters because even without obvious failures, stronger consistency can add coordination cost.
-
-For data engineering, CAP and PACELC are most useful as design vocabulary, not as labels to paste onto products. A cloud warehouse, a distributed cache, and an object store may all provide different consistency guarantees for different operations. The correct question is: what guarantee does this system provide for the specific read, write, commit, list, or query operation my pipeline depends on?
+PACELC asks about both operating conditions. Under a **P**artition, the
+trade-off is **A**vailability versus **C**onsistency. **E**lse, a system
+may trade **L**atency for **C**onsistency because coordinating for a current
+read can take an extra network round trip even when the network is healthy.
+Evaluate the individual read or write operation and its failure policy.
+A single product may expose several such policies. Apply both halves of
+the model in the [storage-guarantees checkpoint](#sec03-storage-guarantees).
 
 ## Storage Architecture: Warehouse, Lake, and Lakehouse
 
@@ -125,15 +132,34 @@ A lakehouse attempts to combine the flexibility and scale of a data lake with th
 
 Lakehouses are useful when teams need the same data foundation to support several workloads, including SQL analytics, data science, machine learning, streaming, and large-scale batch processing.
 
-The lakehouse layers figure separates physical files from table metadata, compute, analytical surfaces, and consumers so those responsibilities are not conflated.
-
-[[REPORTKIT-VISUAL:fig:sec03-lakehouse-layers]]
+The table format records which files form each snapshot. A catalog exposes
+the table's current snapshot to the query engine, which uses the snapshot
+to choose the files it reads. The consumer chooses a freshness policy for
+the result.
 
 ## Open Table Formats
 
 An open table format is a metadata layer that manages files in object storage as database-like tables. The best-known examples are Delta Lake, Apache Iceberg, and Apache Hudi.
 
-Raw Parquet files alone do not provide full table semantics. A query may read half-written data, miss newly added files, include files that should have been deleted, or struggle with schema changes. A table format tracks which files belong to a table at a point in time and provides a commit protocol for changes.
+An object store can contain a complete Parquet file that no table snapshot
+references. Suppose committed snapshot S1 names file A. A writer stages file B
+and its process stops before publishing the new metadata. A query of the
+table resolves S1 and reads A. A query that globs the storage prefix can pick
+up B as well, bypassing the table's commit boundary.
+
+[[REPORTKIT-VISUAL:fig:sec03-lakehouse-layers]]
+
+Use **ACID** to ask what the transaction boundary promises for this table:
+
+- **Atomicity** publishes the metadata change as a unit. When the commit aborts, S1 remains current.
+- **Consistency** preserves enforced rules across a commit. Verify which rules the engine enforces. The pipeline still owns its business-key and reconciliation checks.
+- **Isolation** defines what concurrent work can observe. With snapshot isolation, a reader already pinned to S1 keeps that view after a successful commit. A fresh reader resolving current metadata gets S2.
+- **Durability** keeps the committed snapshot and its referenced data recoverable under the storage system's stated failure model.
+
+ACID consistency concerns transaction invariants. CAP consistency concerns
+the order of operations as seen by clients across replicas. Snapshot
+isolation gives a reader a stable version. Use a current-version read
+contract when freshness relative to completed writes is also required.
 
 Open table formats commonly support:
 
@@ -176,7 +202,44 @@ The table format can make commits and snapshots atomic, but it does not infer
 that two rows with the same composite trade key are duplicates. The model still
 needs deterministic deduplication and quality checks.
 
-It is also important not to overstate idempotency. Delta, Iceberg, and Hudi provide transactional table commits, but they do not automatically know that two rows represent the same business event. Deduplication still requires stable keys, merge logic, constraints, or explicit data quality checks.
+## Checkpoint: Publish or Read a Snapshot? {#sec03-storage-guarantees}
+
+::: practice
+**Predict.** A writer stages B while a query reads snapshot S1, which names
+only A. The writer stops before the metadata commit. It retries successfully
+and publishes S2. Write the file set for a fresh query after the failure, a
+fresh query after the retry, and the query already pinned to S1. What evidence
+would establish whether a write with an ambiguous response actually committed?
+
+**Choose.** Two regions serve inventory. Checkout must see the current stock
+version. A planning dashboard can show an earlier snapshot with its version
+and age. A partition isolates a region from the authority that serves
+current reads after a remote update commits. Both endpoints receive requests
+in that isolated region. Choose what they should return. On a healthy network, coordinating
+a current read takes 45 ms, while a local snapshot read takes 8 ms. Which path
+would you use for each endpoint? State what each timing tells you about the
+guarantee.
+
+Compare your decisions with the [worked solution](#sec03-storage-guarantees-solution).
+:::
+
+## Worked Solution: Storage Guarantees {#sec03-storage-guarantees-solution}
+
+The reader evidence is the committed snapshot ID and the files it names.
+The fresh query after the failure reads A. The fresh query after the retry
+reads A and B. The query pinned to S1 continues to read A. A listing of
+staged files cannot prove a commit. If a writer loses the commit response,
+inspect catalog history for its intended transaction before deciding whether
+to retry.
+
+During the partition, refuse the isolated region's checkout read when it
+cannot establish the current version. Planning can use the earlier snapshot
+with its age exposed while it meets the dashboard's freshness policy. This
+is the CAP choice for the two read contracts. With the network healthy,
+budget the coordinated 45 ms path for checkout and choose the 8 ms local
+path for planning if its snapshot still meets policy. This is the added
+PACELC question. Inspect the read policy and version evidence to verify
+the guarantee. A fast response by itself establishes only latency.
 
 ## Revisions and Historical Reference Data {#sec03-revision-history}
 

@@ -383,11 +383,11 @@ source-rate controls all make recovery less safe.
 ## Checkpoint: Should This Failure Retry? {#sec05-checkpoint-retries}
 
 ::: practice
-An hourly run becomes schedulable at 05:00 UTC on 7 September. Input capture
-starts at 05:00, times out immediately, and takes the first five-minute
-retry. On the next attempt it captures the committed snapshot. In a separate
-case, capture succeeds at once but the staged facts contain duplicate logical
-trade keys.
+An hourly run starts at 05:00 UTC on 7 September. Input capture times out
+immediately and succeeds on its first five-minute retry. In a separate run,
+capture succeeds at once but the staged facts contain duplicate trade keys.
+Use the [five diagnostic questions](#sec01-five-questions) to decide how
+the on-call engineer should respond.
 
 1. Give the precise UTC data interval for both runs and the earliest retry
    time in the first case. Which asset does a successful retry unblock?

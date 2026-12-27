@@ -191,6 +191,10 @@ boundary without adding the delay again. See the
 
 [[REPORTKIT-VISUAL:fig:sec02-event-time-watermark]]
 
+The two 11:04 labels in the figure have different jobs. Durable landing
+records when the files and manifest became safe to read. The progress mark
+independently tells the hourly model which grace boundaries it has reached.
+
 Market-data research needs more than the event and receipt clocks. A source
 may publish or correct a value before a particular pipeline receives it, so
 the earliest time that pipeline could use the value is a separate fact. Keep

@@ -53,6 +53,20 @@ A useful mental model is map and reduce:
 
 The expensive part of distributed processing is usually data movement. A shuffle occurs when data must be redistributed across machines, often because records with the same key need to meet in the same partition. Joins, group-bys, distinct operations, and some window functions can trigger shuffles.
 
+**Skew** occurs when some partitions get much more work than others. Suppose
+an engine shuffles raw rows by customer to count events, and one customer
+accounts for 60 million of the 100 million rows. A hash partitioner sends
+that customer's rows to one partition. Adding workers can shorten other tasks
+while this task still spills to disk and determines when the stage finishes.
+Compare per-task input rows, spill bytes, and duration to test that diagnosis.
+For an exact count, count per customer in each input partition first, then
+shuffle and sum those partial counts by customer.
+
+**Self-check.** You double the workers and the slowest task still receives
+60 million rows. Which intervention addresses the bottleneck? Pre-aggregate
+before the shuffle. When the engine already combines counts locally,
+inspect the actual per-task shuffle input before changing the plan.
+
 For Spark, Flink, Beam, and similar engines, good performance often depends on:
 
 - filtering early;
@@ -243,20 +257,12 @@ question on validity dates alone.
 
 ## Optional Finance Example: Point-in-Time Selection {#sec04-point-in-time}
 
-The optional finance route applies that rule to one synthetic fundamental
-observation for `EQ1`, with `period_end=2025-12-31`. Revision `F1` has value
-100 and `available_at=2026-01-06T14:00:00Z`; later revision `F2` corrects it
-to 95 at `2026-01-10T14:00:00Z`. Decision `D1` at
-`2026-01-07T21:05:00Z` can select only F1, while `D2` at
-`2026-01-13T21:05:00Z` can select F2. The decisions use the inclusive rule
-`available_at <= decision_at`; tied eligible revisions use the greatest
-`revision_id` in lexical order. Today's latest value alone would incorrectly
-replace D1's historical answer with F2.
-The lab's explicit session calendar uses `America/New_York`; both decisions
-occur five minutes after the corresponding 16:00 local close.
-
-The timeline separates the reporting period from the later availability of
-each revision and the two decision times.
+Which value could the decision maker have seen? F1 and F2 describe the same
+31 December 2025 fundamental observation for synthetic instrument `EQ1`.
+The January 7 decision can use F1 (100). The January 13 decision can use
+F2 (95). Applying today's latest revision to both decisions leaks F2
+into the earlier result. Both decisions occur five minutes after the local
+close on the fixture's `America/New_York` calendar.
 
 [[REPORTKIT-VISUAL:fig:sec04-pit-revision-timeline]]
 
@@ -303,29 +309,22 @@ ORDER BY d.decision_at, d.decision_id;
 ```
 :::
 
-The selection matches the lab's `RESULT_SQL`: for fundamentals it first
-limits rows to the decision's instrument, eligible reporting periods, and
-`available_at <= decision_at`, then orders by period, availability, and
-revision identifier. The full lab also requires reference versions to be
-available at the decision, then applies the appropriate business-valid
-interval rule to symbol mappings and membership and records selected
-revision IDs. D1's result is F1 = 100, symbol `AAA`, universe `EQ1, EQ2`;
-D2's is F2 = 95, symbol `AAB`, universe `EQ1`. The deliberately wrong
-current-value comparison assigns F2 = 95 to D1.
+Filter to `available_at <= decision_at` before choosing the latest eligible
+period and availability time. Break ties using the greatest lexical
+`revision_id`. The full lab also filters symbol and membership versions
+by availability before testing their business-valid intervals.
 
-For the same case, a feature window ends at or before its decision and may
-use only rows available by that time. A label window starts strictly after
-the decision and is kept for evaluation, never joined into the decision's
-features. It follows the next open synthetic session; the closed 2026-01-11
-date is not a label session. Raw closes remain unchanged. The split was
-available on 2026-01-08 and effective on 2026-01-09, so D1 cannot use its
-factor. For a D2 comparison stated in post-split share units, this example
-multiplies a pre-split raw close by 0.5. That is a stated split convention,
-not a total-return adjustment; dividends would require separate cash-flow
-and reinvestment assumptions. In the lab, D1's feature is raw close 100 on
-`S20260107` and its next-open label is 102 on `S20260108`; D2's feature is 55
-on `S20260113` and its next-open label is 56 on `S20260114`. D2's split
-comparison is the January 8 raw close, 102 × 0.5 = 51 post-split units.
+- **D1, January 7.** Select F1 = 100 for symbol `AAA` in universe `EQ1, EQ2`.
+  The feature is the January 7 raw close of 100. The January 8 close of 102
+  is a next-open-session label for evaluation only.
+- **D2, January 13.** Select F2 = 95 for symbol `AAB` in universe `EQ1`.
+  The feature is the January 13 close of 55. The January 14 close of 56
+  is the next-open-session label. The calendar skips closed sessions.
+
+The split became available January 8 and effective January 9. D2 can
+compare the January 8 close in post-split units using 102 × 0.5 = 51.
+D1 has no access to that adjustment, and the raw close remains 102 in
+storage. Total return would require separate cash-flow assumptions.
 
 ## Transformation Tooling Landscape
 
@@ -520,25 +519,46 @@ or inflated results.
 ## Checkpoint: Diagnose a Shortened Lookback {#sec04-checkpoint-lookback}
 
 ::: practice
-Two trades on 7 September form the 10:00 UTC bar. The 10:10 trade costs 100
-USDT and has quantity 2 BTC. The 10:50 trade costs 110 USDT and has quantity
-1 BTC. A new revision of the 10:50 trade corrects its price to 90 USDT and
+Two trades on 7 September form the 10:00 UTC bar. The 10:10 trade has a price
+of 100 USDT per BTC and a quantity of 2 BTC. The 10:50 trade has a price of
+110 and a quantity of 1 BTC. Its new revision corrects the price to 90 and
 keeps the same key, timestamp, and quantity. Its validated revision enters
 `curated_trades` at 12:00 UTC on 8 September. The next run covers 13:00–14:00
 UTC that day. Compare a three-day routine lookback with a 30-minute lookback.
 
-1. Predict which run selects the correction. Give the event-time bound
+1. **Predict.** Which run selects the correction? Give the event-time bound
    that excludes it from the shorter run and name the repair path.
-2. Write both bars' open, high, low, close, total quantity, and trade count.
-   Name the check you would use to catch the stale revision when counts balance.
-3. Independently test window eligibility for `[10:00, 11:00)` at 10:30,
+2. **Inspect.** Write both bars' open, high, low, close, total quantity, and
+   trade count. Check window eligibility for `[10:00, 11:00)` at 10:30,
    11:14:59.999999, 11:15, and 11:16 UTC with a 15-minute grace. State
    which interval owns a trade timestamped exactly 11:00.
+3. **Explain.** Name the check that catches a stale revision when counts balance.
 
-Record your expected bars before checking the answer. To reproduce the
+**Hint.** Use the original trade's event timestamp to test the lower bound.
+Record your expected bars before checking the [worked answer](#sec04-lookback-solution). To reproduce the
 lookback decision on the companion's different fixture, use the persistent
 replay and explicit repair in the [Reliable Models milestone](#sec09-replay).
 :::
+
+## Worked Solution: Repair the Older Hour {#sec04-lookback-solution}
+
+The three-day scope starts at 13:00 UTC on 5 September and includes the
+10:50 trade on 7 September. The 30-minute scope starts at 12:30 UTC on
+8 September and excludes it, even though its revision arrived by noon that
+day. Repair `[10:00, 11:00)` UTC on 7 September against the intended input
+snapshot and rebuild the bar from all trades in that hour.
+
+The original bar's open, high, low, and close are 100, 110, 100, and 110
+USDT per BTC. After repair they are 100, 100, 90, and 90. Both bars have
+3 BTC of volume and two trades.
+
+With 15 minutes of grace, the bar is provisional at 10:30 and
+11:14:59.999999, then eligible at 11:15 and 11:16. A trade at exactly 11:00
+belongs to `[11:00, 12:00)`. Publication still depends on the quality gate.
+
+**Common wrong answer.** “Two rows in both runs prove the correction landed.”
+Compare the selected revision and price with the canonical row for the same
+key and snapshot. A count check passes even when the fact still has price 110.
 
 ## Transformation and Processing Checklist
 
@@ -565,5 +585,5 @@ Transformation is successful when the output is not only technically valid, but 
 - **[About incremental models](https://docs.getdbt.com/docs/build/incremental-models)**, dbt Labs official documentation (accessed 2026-09-18). Shows how a framework applies lookback and write strategies around the scoped staging query.
 - **[The `ref()` function](https://docs.getdbt.com/reference/dbt-jinja-functions/ref)**, dbt Labs official documentation (accessed 2026-09-18). Explains how `ref()` builds the model dependency DAG referenced throughout this section's dbt discussion.
 - **[Aggregate Functions](https://duckdb.org/docs/sql/functions/aggregates)**, DuckDB official documentation (accessed 2026-09-18). Documents `arg_min`/`arg_max` and the other ordered aggregates used to compute open and close prices in the hourly OHLCV listing.
-- **[FROM and JOIN clauses](https://duckdb.org/docs/stable/sql/query_syntax/from)**, DuckDB official documentation (accessed 2026-09-26). Documents `LATERAL` joins, the correlated selection form used in `lst:sec04-pit-selection`, and the separate predicate rules for `ASOF` joins.
+- DuckDB documents the `LATERAL` join used in the point-in-time listing and the separate predicate rules for `ASOF` joins. [FROM and JOIN clauses](https://duckdb.org/docs/stable/sql/query_syntax/from)
 - Ralph Kimball and Margy Ross, *The Data Warehouse Toolkit: The Definitive Guide to Dimensional Modeling*, 3rd edition (Wiley, 2013). The standard reference for star schemas, surrogate keys, and the slowly changing dimension types introduced in this section.

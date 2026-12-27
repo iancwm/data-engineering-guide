@@ -443,6 +443,9 @@ fragment.
   a horizontal row.
 - Use high contrast, readable type, and line styles or symbols in addition to
   color.
+- Reserve accent color for the path, state, or boundary the reader is meant
+  to trace. Pair it with a label or shape. Put decisive times and the relevant
+  payload or guarantee on the diagram where the reader makes the comparison.
 - Ensure grayscale printing preserves flow, grouping, and status.
 - Do not place essential information only in a legend or tooltip.
 - Put a plain-language interpretation immediately after a complex figure.

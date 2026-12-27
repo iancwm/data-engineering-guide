@@ -304,15 +304,39 @@ were quarantined and 100,225 were accepted. Of the accepted attempts,
 are 100,000 canonical keys and 100,000 fact rows for `S17`. The bar candidate
 for that scope reports `trade_count = 99,940`.
 
-1. Calculate two balances, one from delivery attempts to accepted and
+1. **Predict.** Calculate two balances, one from delivery attempts to accepted and
    quarantined attempts, and one from accepted attempts to canonical keys.
-2. Decide whether to publish the candidate. Give the numerical discrepancy,
+2. **Inspect.** Decide whether to publish the candidate. Give the numerical discrepancy,
    two plausible causes, and a query or observation that would distinguish
    them. Name the scope and snapshot evidence you need.
-3. Suppose both counts later agree, but one fact still has an older price
+3. **Explain.** Suppose both counts later agree, but one fact still has an older price
    for the same key. Name the comparison that detects it and one bar measure
    that could be wrong.
+
+**Hint.** Compare the sum of bar trade counts with the fact row count. Keep
+the asset, UTC interval, and snapshot fixed. Record your diagnosis before
+reading the [worked answer](#sec06-reconciliation-solution).
 :::
+
+## Worked Solution: Hold the Short Bar {#sec06-reconciliation-solution}
+
+Received attempts balance because `100,225 + 15 = 100,240`. Subtract
+225 identical redeliveries from the accepted count to get 100,000 canonical
+keys. There are no superseded revisions in this case. The 100,000 fact rows
+and the 99,940 trades in the candidate bar differ by 60. The new bar stays
+blocked.
+
+For BTCUSDT over `[10:00, 11:00)` UTC, check the candidate's input version
+and filter parameters against the `S17` run record. An older input can
+explain a stale bar. If the version and scope agree, compare the fact keys
+with the keys that survived aggregation. A cluster of missing events at the
+hour boundary, for example, directs you to inspect the time predicate.
+
+**Common wrong answer.** “Matching totals prove the published prices are
+correct.” Join the fact with the canonical input on the composite trade key
+in `S17` and compare the selected revision and price, using null-safe
+equality if needed. A stale price can change the high, low, open, or close
+without changing the trade count.
 
 ## Quality and Reliability Checklist
 

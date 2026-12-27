@@ -120,7 +120,29 @@ Table: Research freshness, replay cost, and operating latency.
 | Low-latency market-data service | Meet a source-specific availability and recovery target. | Retain replayable messages and recovery state; measure storage and reprocessing cost. | Set and measure end-to-end latency and gap-recovery objectives for the feed; this table makes no execution or alpha claim. |
 :::
 
-In the connecting scenario, this means asking whether the architecture can explain the stale output, cost, access, and ownership boundaries before adding another platform to the diagram.
+## Checkpoint: Choose a Processing Path {#sec08-architecture-decision}
+
+The dashboard consumer needs a provisional sales total within 30 seconds.
+The producer emits order events immediately, and Finance closes each day
+against an independent ledger export delivered overnight. The team can run
+one continuous pipeline and one scheduled reconciliation job.
+
+::: practice
+Choose a processing path for the two deadlines. Name one cost of running
+both paths and a check that controls it. Then decide whether medallion
+layers or data mesh would change the processing schedule.
+:::
+
+**Worked feedback.** Use a Lambda-style pair: process order events
+continuously for the provisional figure, then recompute the closed day
+from the authoritative ledger. Keep one sales definition and reconcile
+counts and amounts for the same business day. Two implementations can
+drift, and the team pays for both. A Kappa-style single replay path is an
+option if the event log can be made authoritative and retained long enough
+to rebuild the close. Today the ledger is a separate authority. Medallion
+layers can organize raw events, validated orders, and served totals under
+either schedule. Data mesh would change which domains own the products
+and contracts. It has no effect on when the ledger arrives.
 
 ## Practitioner Discussion: Data Contracts
 
@@ -149,8 +171,8 @@ change the architecture by accident.
 
 ## Checkpoint: Where Did Freshness Stop? {#sec08-stale-dashboard}
 
-It is 16:00 UTC. In two independent incidents the BTCUSDT dashboard loads
-normally but displays 10:00 UTC as its latest finalized bar. A healthy
+It is 16:00 UTC. In two independent incidents the dashboard consumer sees
+10:00 UTC as the latest finalized BTCUSDT bar. A healthy
 dashboard should show at least the bar for `[14:00, 15:00)`. The times
 below describe the same exchange and asset in both incidents.
 
@@ -178,9 +200,32 @@ figure to make a diagnosis.
    outage from a stopped consumer, and say what to tell dashboard users
    while you investigate.
 
-Submit the discriminating check and your two diagnoses. Compare them with
-the Section 8 answer in `companion/exercises/README.md`.
+Submit the discriminating check and your two diagnoses, then compare them
+with the [worked solution](#sec08-stale-dashboard-solution).
 :::
+
+## Worked Solution: Diagnose the Stale Dashboard {#sec08-stale-dashboard-solution}
+
+**Hint.** Find the newest finalized bar in the published table and in
+the dashboard extract before inspecting run logs.
+
+**Inspect.** The on-call engineer compares `MAX(hour_start_utc)` for the
+same exchange, BTCUSDT, and finalized-bar filter in both places. Expect
+`14:00 / 10:00` (published / extract) in A and `10:00 / 10:00` in B.
+
+**Explain.** In A, the 14:00 bar reached the published table after the
+last successful extract refresh. Page the BI serving owner to inspect
+extract refresh failures and confirm that a refresh picks up 14:00. In B,
+the pipeline blocked on missing input and the latest durable arrival was
+10:58. Ask the ingestion owner to compare the producer heartbeat or latest
+source position with the consumer offset and landing log. A healthy source
+whose position advances while the consumer stalls points to ingestion.
+Until recovery, tell dashboard consumers that 10:00 is the last finalized
+bar and a newer publication is blocked.
+
+**Plausible wrong diagnosis.** Blaming the BI extract in both incidents
+ignores the 15:20 refresh in B and the fact that the published table itself
+ends at 10:00. Refreshing that extract again still reads stale data.
 
 ## Selecting Tools and Managing Trade-offs
 

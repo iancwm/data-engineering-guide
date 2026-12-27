@@ -1,5 +1,19 @@
 # Section 10 - Glossary
 
+## Task Index {#sec10-task-index}
+
+Find the explanation, try the exercise, and compare your reasoning with the
+worked solution.
+
+| Task | Start here | Practice | Worked solution |
+| --- | --- | --- | --- |
+| Repair an hour | [Bound the replay](#sec04-replay) | [Find the missed correction](#sec04-checkpoint-lookback) | [Compare both bars](#sec04-lookback-solution) |
+| Prove a replay is safe | [Inspect a repeat run](#sec09-replay) | [Predict the correction and its scope](#sec04-checkpoint-lookback) | [Check the window and revision](#sec04-lookback-solution) |
+| Stop a bad publication | [Reconcile the same scope](#sec06-reconciliation) | [Trace the shortfall](#sec06-checkpoint-reconciliation) | [Find the first mismatch](#sec06-reconciliation-solution) |
+| Diagnose stale serving | [Check the serving contract](#sec07-serving-contract) | [Compare two incidents](#sec08-stale-dashboard) | [Identify the failing boundary](#sec08-stale-dashboard-solution) |
+| Choose a storage guarantee | [Review partitions and latency](#sec03-distributed-storage) | [Choose during a split](#sec03-storage-guarantees) | [Justify the trade-off](#sec03-storage-guarantees-solution) |
+| Apply the five questions to orders | [Recall the five questions](#sec01-five-questions) | [Trace a retail correction](#sec09-retail-transfer) | [Check counts, revenue, and cost](#sec09-retail-transfer-solution) |
+
 ## Concepts in Practice {#sec10-concept-exercises}
 
 Use this lookup to find the working definition and revisit the decision

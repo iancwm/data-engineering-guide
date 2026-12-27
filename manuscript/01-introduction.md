@@ -1,5 +1,10 @@
 # Section 1 - Introduction to Data Engineering
 
+A dashboard reports three BTCUSDT trades over a period that contained 48.
+The dashboard consumer flags the number. The on-call engineer sees a green
+run and on-time data. What evidence should they check next? The
+[trade-count checkpoint](#sec01-checkpoint-grain) returns to this incident.
+
 Data engineering is the discipline of making data usable at scale. It sits between raw data-producing systems and the people, models, and decisions that depend on that data: a data engineer designs the pipelines, platforms, and controls that turn messy, fast-changing data into reliable information.
 
 A simple way to understand the field is a supply chain: raw materials arrive from many suppliers, are checked, cleaned, stored, and delivered to customers. Data engineering does the same for data -- collecting it, validating it, storing it, transforming it, and serving it to downstream consumers.
@@ -10,11 +15,27 @@ The main ideas from the Databricks article ["What Is Data Engineering?"](https:/
 - Modern architectures often combine data-lake flexibility with warehouse-like management, sometimes called a lakehouse architecture.
 - Data engineering is related to, but distinct from, data analysis and data science: analysts and scientists use data, while engineers make it dependable and accessible.
 
-Consider a dashboard that reports three BTCUSDT trades over a period that actually contained 48. Its query succeeded and its data arrived on time. To find the error, first ask what one row of the dashboard's input represents. The [trade-count checkpoint](#sec01-checkpoint-grain) returns to this question after the lifecycle and grain examples.
-
 The lifecycle figure traces data from sources through ingestion, storage, and transformation to serving. Orchestration controls when work runs and when it retries or replays. Quality, governance, observability, security, and cost apply throughout. A mismatch found in serving can send an engineer back upstream to repair data or a definition.
 
 [[REPORTKIT-VISUAL:fig:sec01-lifecycle]]
+
+## Five Questions for Any Pipeline {#sec01-five-questions}
+
+Keep **grain, clock, key, contract, owner** together when you design an
+output or investigate one that looks wrong.
+
+1. **Grain.** What does one row represent?
+2. **Clock.** Which timestamp assigns the row to a window or makes it usable?
+3. **Key.** Which fields identify the same event, entity, or revision?
+4. **Contract.** What shape, units, and freshness can a consumer rely on?
+5. **Owner.** Who can confirm the evidence and repair the affected boundary?
+
+The producer records the event and its key. The on-call engineer identifies
+the affected window and traces the records. The dashboard consumer explains
+what the number should mean. For the opening incident, start with grain.
+Counting hourly bars answers how many rows the dashboard read. Summing each
+bar's trade count answers how many trades the bars represent. Match the asset
+and UTC interval before comparing either number with the trade facts.
 
 ## How to Use This Guide
 

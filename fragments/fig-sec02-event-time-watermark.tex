@@ -1,18 +1,23 @@
 \begin{diagram}[
   type=timeline,
+  minspace={0.32\textheight},
   label={fig:sec02-event-time-watermark},
-  caption={The 10:14 trade is received at 11:03 and lands durably at 11:04. With a 15-minute grace, progress before 11:15 leaves the 10:00 bar provisional. Progress at 11:15 makes it eligible for finalization.},
+  caption={The trade belongs to the 10:00 UTC bar. It lands while that bar is provisional. The bar becomes eligible at 11:15 event-time progress, after the hour end and the separate 15-minute grace.},
   source={Author's synthesis.},
-  description={Four tracks separate the trade's 10:14 UTC event time, its 11:03 producer receipt, its 11:04 durable landing, and event-time progress. The 10:14 event belongs to the half-open 10:00 to 11:00 interval. The bar can still change at progress 11:04 and becomes eligible at progress 11:15 after a separate 15-minute grace.}
+  description={Four schematic UTC tracks separate the 10:14 trade event, the 11:03 producer receipt, the 11:04 durable landing, and the 11:04 and 11:15 event-time progress marks. Event time assigns the trade to the interval from 10:00 inclusive to 11:00 exclusive. At progress 11:04 the bar is provisional. At 11:15 it is eligible to finalize. The equal 11:04 values on different tracks represent separate observations.}
 ]
-\begin{reporttimeline}[tracks={Event time,Receipt,Durable landing,Progress},span=11.4,track gap=1.30]
-  \tikzset{rk transition label/.style={font=\sffamily\fontsize{8}{9.5}\selectfont,text=Muted,fill=Surface,inner sep=1.5pt}}
-  \event{Event time}{0.15}{10:14 trade}
-  \event{Receipt}{0.40}{11:03 receipt}
-  \event{Durable landing}{0.58}{11:04 landed}
-  \watermark[label-position=below,label-width=23mm]{Progress}{0.59}{11:04\\Bar provisional}
-  \watermark[label-position=below,label-width=23mm]{Progress}{0.88}{11:15\\Bar eligible}
-  \skewarrow{Event time}{0.15}{Receipt}{0.40}
-  \skewarrow{Receipt}{0.40}{Durable landing}{0.58}
+\tikzset{
+  rk track label/.append style={font=\sffamily\bfseries\fontsize{9.5}{11}\selectfont,text=Ink},
+  rk event mark/.append style={rectangle,rounded corners=2pt,font=\sffamily\fontsize{9.5}{11}\selectfont,inner sep=3pt}
+}
+\begin{reporttimeline}[tracks={Event time,Producer receipt,Durable landing,Event-time progress},span=10.0,track gap=1.25]
+  \node[anchor=south west,text=Ink,font=\sffamily\fontsize{9}{11}\selectfont] at (0,.63) {All times UTC. Positions are schematic.};
+  \event{Event time}{0.11}{10:00 opens}
+  \event{Event time}{0.37}{\textbf{10:14 trade}}
+  \event{Event time}{0.79}{11:00 ends}
+  \event{Producer receipt}{0.55}{\textbf{11:03} received}
+  \event{Durable landing}{0.69}{\textbf{11:04} file + manifest}
+  \event{Event-time progress}{0.56}{11:04 provisional}
+  \event{Event-time progress}{0.86}{\textbf{11:15 eligible}}
 \end{reporttimeline}
 \end{diagram}

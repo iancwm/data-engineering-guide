@@ -1,17 +1,25 @@
 \begin{diagram}[
   type=timeline,
   label={fig:sec04-pit-revision-timeline},
-  caption={F1 (100), available on 2026-01-06, is visible at D1 on 2026-01-07; correction F2 (95), available on 2026-01-10, is visible at D2 on 2026-01-13. Both describe period end 2025-12-31.},
+  minspace={0.29\textheight},
+  caption={Both versions describe the 31 December 2025 reporting period. The January decisions select the latest revision available at each decision time. D1 selects F1 = 100 and D2 selects F2 = 95. All decision and availability times are UTC.},
   source={Author's synthesis.},
-  description={Three aligned tracks separate reporting time, availability time, and decision time. The reporting track marks period_end 2025-12-31. On the availability track, F1 with value 100 is available on 2026-01-06 at 14:00 UTC and the correction F2 with value 95 is available on 2026-01-10 at 14:00 UTC. On the decision track, D1 at 2026-01-07 21:05 UTC is connected to F1, and D2 at 2026-01-13 21:05 UTC is connected to F2. The reporting period does not stand in for either availability timestamp.}
+  description={Three tracks share a time axis. The reporting period ends 31 December 2025. Revision F1 becomes available on 6 January 2026 at 14:00 UTC and the correction F2 becomes available on 10 January at 14:00 UTC. A labeled arrow carries F1 = 100 into D1 on 7 January at 21:05 UTC. A second arrow carries F2 = 95 into D2 on 13 January at 21:05 UTC. F2 lies after D1.}
 ]
-\begin{reporttimeline}[tracks={Reporting period,Available revisions,Decision times},span=12.0,track gap=1.65]
-  \event{Reporting period}{0.12}{period end}
-  \event{Available revisions}{0.32}{F1 = 100}
-  \event{Decision times}{0.40}{D1: F1}
-  \event{Available revisions}{0.65}{F2 = 95}
-  \event{Decision times}{0.94}{D2: F2}
-  \skewarrow{Available revisions}{0.32}{Decision times}{0.40}
-  \skewarrow{Available revisions}{0.65}{Decision times}{0.94}
+\tikzset{
+  rk track axis/.append style={draw=Ink!55},
+  rk track label/.append style={font=\sffamily\bfseries\fontsize{8.8}{10.6}\selectfont,text=Ink},
+  rk event mark/.append style={rectangle,rounded corners=2pt,align=center,
+    font=\sffamily\fontsize{9}{10.8}\selectfont,draw=Ink,fill=Surface,inner sep=3pt},
+  rk edge label/.append style={font=\sffamily\fontsize{8.4}{10}\selectfont,text=Ink}
+}
+\begin{reporttimeline}[tracks={Period end,Revisions,Decisions},span=11,track gap=1.6]
+  \event{Period end}{0.11}{31 Dec 2025}
+  \event[name=first]{Revisions}{0.49}{\textbf{F1 = 100}\\6 Jan 14:00}
+  \event[name=early]{Decisions}{0.57}{\textbf{D1}\\7 Jan 21:05}
+  \event[name=second]{Revisions}{0.76}{\textbf{F2 = 95}\\10 Jan 14:00}
+  \event[name=late]{Decisions}{0.94}{\textbf{D2}\\13 Jan 21:05}
+  \RKEdge[select F1]{flow}{first}{early}
+  \RKEdge[select F2]{flow}{second}{late}
 \end{reporttimeline}
 \end{diagram}

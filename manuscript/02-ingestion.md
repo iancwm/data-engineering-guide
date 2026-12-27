@@ -54,7 +54,7 @@ Table: Ingestion requirements and proportionate processing models.
 
 The practical question is not "batch or streaming?" but "what freshness does the consumer actually need?" Lower latency usually increases operational complexity. Many business cases described as real-time are adequately served by five-minute or hourly ingestion.
 
-## Delivery Semantics
+## Delivery Semantics {#sec02-delivery-semantics}
 
 When data moves across systems, failures are normal. Delivery semantics describe what happens when a message, record, or file is sent but the sender does not know whether the receiver processed it successfully. The delivery-semantics table makes the main loss, duplication, and complexity trade-offs explicit.
 
@@ -63,23 +63,23 @@ Table: Delivery semantics, risks, and typical uses.
 
 | Semantic | Meaning | Main risk | Typical use |
 | --- | --- | --- | --- |
-| At-most-once | Send once and do not retry | Data loss | Low-value telemetry where loss is acceptable |
-| At-least-once | Retry until acknowledged | Duplicates | Most robust ingestion and streaming systems |
-| Exactly-once processing | Process each logical record once despite retries | Complex assumptions | Systems with transactional sinks, offsets, and idempotent writes |
+| At-most-once | The receiver can observe zero or one delivery | Data loss | Low-value telemetry where loss is acceptable |
+| At-least-once | Under the stated recovery assumptions, each accepted message is delivered one or more times | Duplicates | Systems that retain or recover unresolved sends |
+| Exactly-once effect | Retries leave one committed logical result | Coordination across state and side effects | A defined transaction or deduplication boundary |
 :::
 
 "Exactly once" needs careful interpretation. True exactly-once delivery across heterogeneous systems is rarely something to assume. In practice, reliable systems usually combine at-least-once delivery with idempotent writes, transactional commits, deterministic keys, and offset tracking. The goal is not magic; it is making retries safe.
 
-The table names the guarantees; the retry sequence below makes the failure
-boundary visible, showing why retries and idempotent sinks matter when a
-handoff is uncertain. A lost acknowledgement can cause the producer to send
-an event again even when the sink already committed it. The duplicate is
-harmless only when the logical key and sink write are designed for that
-retry.
+If the broker appends an envelope and its acknowledgement is lost, a retry
+can append the same envelope again. The broker assigns a distinct offset
+to each append in the local lab. Both deliveries remain visible in the raw
+landing. The curated write uses the trade key to produce one logical
+result. The [delivery and queue checkpoint](#sec02-checkpoint-delivery)
+compares this case with a failure before append.
 
 [[REPORTKIT-VISUAL:fig:sec02-delivery-retry-dedup]]
 
-## Idempotency
+## Idempotency {#sec02-idempotency}
 
 An ingestion process is idempotent if running it multiple times with the same input produces the same final result. Idempotency matters because pipelines fail, retries happen, and backfills are common.
 
@@ -95,9 +95,9 @@ Common patterns include:
 
 Idempotency should be designed deliberately. It is difficult to bolt on after a pipeline already produces duplicates.
 
-## Backpressure and Flow Control
+## Backpressure and Flow Control {#sec02-backpressure}
 
-Backpressure is what prevents a fast producer from overwhelming a slower consumer. Suppose a market data feed emits 10,000 messages per second, but the destination database can write only 1,000 messages per second. Without flow control, the ingestion layer may buffer data in memory until it crashes.
+Backpressure is feedback that limits upstream work when downstream capacity is insufficient. A durable broker can absorb a temporary mismatch while its retention and capacity last. Suppose a market feed emits 10,000 messages per second. The consumer processes 1,000 per second for the first 10 seconds, then scales to 16,000 per second while ingress continues at 10,000 per second.
 
 A robust design can respond in several ways:
 
@@ -110,9 +110,11 @@ A robust design can respond in several ways:
 
 Message brokers such as Kafka, Redpanda, Kinesis, and Pulsar are often used as durable buffers. They decouple producers from consumers, retain events for replay, and allow downstream systems to consume at their own pace. They do not remove the need for capacity planning; they make overload visible and survivable.
 
-The important signal is queue depth or consumer lag. In the capstone, a
-temporary broker backlog is acceptable when the broker retains events and the
-consumer can catch up before the replay window or freshness target is lost.
+Monitor queue depth or consumer lag. During the first phase, the queue grows
+by the difference between arrivals and completions each second. After scaling,
+the queue drains at the service rate minus the continuing arrival rate. Use
+that net drain rate to check whether the consumer can catch up before the
+replay window or freshness target expires.
 
 [[REPORTKIT-VISUAL:fig:sec02-backpressure]]
 
@@ -155,7 +157,7 @@ Useful responses to schema drift include:
 
 Schema drift is both a technical and organizational problem. A pipeline can detect that a field changed type, but a data contract or ownership process is needed to explain whether the meaning changed.
 
-## Late and Out-of-Order Data
+## Late and Out-of-Order Data {#sec02-late-data}
 
 Data does not always arrive when expected. Mobile devices may send events after reconnecting. Payment processors may revise settlements. Operational systems may backdate corrections. Streaming events may arrive out of order.
 
@@ -169,10 +171,23 @@ Data engineers handle late data with:
 
 Late data policy should be explicit. A dashboard may show preliminary numbers quickly and finalize them later. A financial reporting process may wait for reconciliation before publishing. A machine learning feature pipeline may need point-in-time correctness to avoid leakage.
 
-The event-time timeline below separates when a trade happened from when the
-consumer received it. The watermark says how far the pipeline believes a
-window has progressed; an allowed-lateness policy says whether a late event can
-still revise that window or must be quarantined for reconciliation.
+The timeline separates the trade's event time, the time the producer received
+it, and the time its landing file and manifest became durable. The trade
+belongs to the half-open UTC hour `[10:00, 11:00)` because it happened at
+10:14. Its 11:03 receipt and 11:04 durable landing measure delay. A trade
+at exactly 11:00 belongs to the next hour.
+
+The capstone receives an explicit watermark `P` that represents event-time
+progress before the allowed-lateness policy. It uses a separate grace
+period `L` of 15 minutes. The 10:00 bar stays provisional until
+`P >= hour_end + L`, so it is eligible at 11:15. The 10:14 trade lands in
+time to revise the provisional bar while progress is 11:04. A correction
+after finalization goes through explicit repair and backfill. Publication
+still requires the quality checks to pass. The latest event seen by the
+pipeline does not establish that an interval is complete. An engine that
+already includes the grace in its watermark uses the equivalent adjusted
+boundary without adding the delay again. See the
+[worked finalization example](#sec04-window-finalization).
 
 [[REPORTKIT-VISUAL:fig:sec02-event-time-watermark]]
 
@@ -282,7 +297,14 @@ To keep the later stages reproducible, make the project contract explicit:
 - Scope: the stream may run continuously, or a bounded UTC interval may be used for local testing. Examples use parameters or placeholders rather than a fixed calendar date.
 - Session semantics: a spot crypto market trades continuously, so this capstone has no market calendar, trading session, or holiday to model. A quant edition covering a listed-exchange instrument (equities, futures, options) would need an explicit market-calendar/session-boundary source instead of assuming continuous trading -- flag this as a project-contract input to add, not something to infer from timestamps alone.
 
-The goal is to ingest those events with their raw payload and normalized envelope intact, publish them to a Kafka-compatible broker, and write replayable micro-batches to Parquet for later storage and transformation.
+The production-shaped design preserves the raw payload and normalizes an
+envelope before sending it to a broker. Assign the envelope an `event_id` at
+creation and use the same ID, payload, and receipt timestamp on retry.
+The logical trade key groups deliveries for curation. The broker
+partition and offset, or a stable fixture record ID, identify one raw
+delivery attempt. A correction carries its own source revision identifier
+and an ordering supplied by the source contract. When payloads conflict
+without a usable revision order, send the conflict to review.
 
 One possible architecture:
 
@@ -294,99 +316,78 @@ One possible architecture:
 6. Quality checks: validate required fields, timestamp sanity, non-negative quantity, and duplicate trade identifiers.
 7. Recovery: test what happens when the consumer crashes, the broker restarts, or the sink is temporarily unavailable.
 
-**Runnable with adaptation.** The following producer skeleton shows the
-responsibility boundary without pretending that one library's WebSocket API is
-universal. It preserves the source payload, assigns the capstone envelope, and
-reconnects with bounded backoff; the consumer remains responsible for durable
-batch writes and offset commits.
+**Runnable with adaptation.** Normalize each WebSocket message once, then
+call the send loop with that pending envelope. Its `publish` callable sends
+to the broker and returns only after acknowledgement. It may reconnect
+to the broker during a retry, but the same finite attempt budget applies.
+Source reconnection and gap recovery belong to a separate loop using the
+source protocol and last confirmed position. The
+[delivery and queue checkpoint](#sec02-checkpoint-delivery) runs the send
+loop against a synthetic broker.
 
 ::: {#lst:sec02-websocket-producer}
-Listing: WebSocket producer with bounded reconnect.
+Listing: Retry one pending WebSocket envelope.
 
 ```python
-import json
-import time
-from datetime import datetime, timezone
+class UnresolvedPublish(RuntimeError):
+    """The send budget expired without a confirmed ACK."""
 
 
-def envelope(raw: dict, received_at: datetime) -> dict:
-    return {
-        "event_id": f"binance:BTCUSDT:{raw['t']}",
-        "source_trade_id": raw["t"],
-        "exchange_name": "binance",
-        "asset_symbol": "BTCUSDT",
-        "source_timestamp": raw["T"],
-        "event_timestamp": datetime.fromtimestamp(
-            raw["T"] / 1000, tz=timezone.utc
-        ).isoformat(),
-        "ingested_at": received_at.isoformat(),
-        "schema_version": 1,
-        "raw_payload": raw,
-    }
-```
+def publish_pending(envelope, publish, wait, *, max_attempts=3):
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
 
-The reconnect loop below calls `envelope()` for every message it receives and
-retries the connection with bounded backoff. It is shown as a second box
-below, in the same listing, so the page break falls between the two
-functions rather than inside either one.
-
-```python
-def run_forever(connect, publish, log, max_retries=8):
-    retries = 0
-    while True:
+    delay = 1
+    for attempt in range(1, max_attempts + 1):
         try:
-            with connect("btcusdt@trade") as stream:
-                retries = 0
-                for message in stream:
-                    received_at = datetime.now(timezone.utc)
-                    event = envelope(json.loads(message), received_at)
-                    publish("raw_crypto_trades", event)
-                    log("published", event_id=event["event_id"])
+            return publish(envelope)
         except (TimeoutError, ConnectionError) as exc:
-            retries += 1
-            if retries > max_retries:
-                raise
-            delay = min(60, 2 ** retries)
-            log("reconnecting", error=str(exc), delay_seconds=delay)
-            time.sleep(delay)
+            if attempt == max_attempts:
+                raise UnresolvedPublish(
+                    f"{envelope.event_id}: no ACK after {max_attempts} attempts"
+                ) from exc
+            wait(delay)
+            delay = min(2 * delay, 8)
 ```
 :::
 
-The `publish` operation should be paired with broker retention and a consumer
-that commits offsets only after its file and manifest writes are durable.
+On exhaustion, stop this path and report the pending envelope ID and source
+position. The producer cannot tell whether an unacknowledged append committed.
+The lab keeps pending state in memory. Recovery after a process restart
+requires a durable pending queue or an authoritative source replay, with
+reconciliation to expose gaps.
 
-**Illustrative.** This is the smallest raw event envelope that keeps event
-semantics separate from sink timing. `landed_at` belongs to the manifest or
-file record, because it describes durable publication rather than when the
-exchange trade occurred.
+**Illustrative.** The representative envelope carries the trade's clocks and
+its source payload. The manifest records `landed_at` once the consumer
+publishes the file durably.
 
 ::: {#lst:sec02-raw-event-envelope}
 Listing: Raw trade event envelope.
 
 ```json
 {
-  "event_id": "binance:BTCUSDT:481516234",
+  "event_id": "binance:BTCUSDT:481516234:delivery-1",
   "schema_version": 1,
+  "exchange_name": "binance",
+  "asset_symbol": "BTCUSDT",
   "source_trade_id": 481516234,
   "event_timestamp": "2026-09-07T02:14:05.123Z",
   "source_timestamp": 1788747245123,
   "ingested_at": "2026-09-07T02:14:05.241Z",
-  "raw_payload": {"symbol": "BTCUSDT", "price": "62000.10", "qty": "0.001"},
-  "manifest": {"batch_id": "20260907T0214-0007", "landed_at": "pending"}
+  "raw_payload": {"symbol": "BTCUSDT", "price": "62000.10", "qty": "0.001"}
 }
 ```
 :::
 
-The raw landing is append-only: a retry should not overwrite an earlier raw event file. The manifest makes file publication idempotent by associating a deterministic `batch_id` with the broker offset range and output path. A crash after the file write but before the offset commit may still cause redelivery, so the consumer must detect an already-recorded batch and the downstream table must deduplicate by the logical trade key. Commit broker offsets only after the file and its manifest entry are durable.
-
-This project teaches the core ingestion questions:
-
-- Can the producer reconnect without losing data silently?
-- Are events deduplicated by exchange trade ID or another stable key?
-- Are broker offsets committed only after sink writes succeed?
-- Can an hour or partition be rebuilt from retained raw events?
-- Is the raw data preserved before transformation?
-- Are malformed records quarantined instead of discarded silently?
+The consumer derives a stable file key from the broker topic, partition, and
+offset range. It publishes the file, records a manifest with its location and
+checksum, then commits the consumed offset. If it crashes after file
+publication, verify and reuse the existing file, then write the manifest.
+If it crashes after the manifest write, verify both records before
+committing. Writing two offsets for the same envelope remains valid raw
+history. Publishing the same file twice for one offset range is a consumer
+error. The lab models these three durable steps as in-memory state and
+checks both crash points.
 
 ## Ingestion Output and Handoff
 
@@ -397,11 +398,12 @@ At the end of this stage, the project should have four explicit outputs:
 - a defined quarantine location and error record for malformed events;
 - a replay procedure that can rebuild a bounded event-time interval from retained broker data or raw files.
 
-Section 3 treats the raw landing and manifest as its inputs. It should not need to reconnect to the exchange to reconstruct an already landed event. Storage will organize these files into a queryable `curated_trades` table while preserving the same event-time, UTC, and trade-key conventions.
-
-The Section 3 handoff is therefore `source → producer → broker → raw_trades +
-manifest`. Storage consumes the raw landing and manifest; it does not silently
-start a second read from the exchange.
+Storage consumes the raw files and manifest. It exposes validated
+`accepted_trade_attempts` before creating `curated_trades` at one current
+row per logical trade key. The offline fixture supplies 49 raw attempts,
+49 accepted attempts, and 48 curated keys. The
+[reconciliation checkpoint](#sec06-checkpoint-reconciliation) revisits those
+separate counts at a publication boundary.
 
 **Common beginner mistakes.** Committing an offset before the durable file
 exists, using arrival time as event time, assuming exactly-once behavior across
@@ -410,22 +412,33 @@ quarantine path all make later reconciliation impossible.
 
 Be cautious with the phrase "order book" for this project. Trade ticks are simpler than full order book reconstruction. A true order book project requires ingesting snapshots and incremental depth updates, then applying sequence numbers correctly. That is a valuable advanced extension, but it should not be confused with basic trade ingestion.
 
-## Checkpoint: Trace a Lost Acknowledgement
+## Checkpoint: Trace Delivery and Queue Recovery {#sec02-checkpoint-delivery}
 
 ::: practice
-**Practice.** The producer publishes a trade event to the `raw_crypto_trades`
-topic. The broker durably appends it and sends an acknowledgement, but the
-acknowledgement is lost before the producer receives it. The producer's
-bounded-backoff reconnect logic treats this as a failed send and republishes
-the same event.
+**Practice.** Trace a single envelope through the synthetic broker.
 
-Work through the consequence using the delivery-semantics and idempotency
-material above, then check your reasoning before moving on:
+1. Predict sends, raw delivery attempts, and surviving curated keys for a
+   timeout before append followed by success, and for an append whose
+   acknowledgement is lost before the same envelope is retried.
+2. Predict when three consecutive pre-append failures stop the send. Give
+   the backoff waits. Explain what an unresolved acknowledgement tells
+   the producer about the broker's actual state.
+3. The consumer crashes first after publishing the file, then in a
+   separate run after writing the manifest. Say what it verifies or
+   writes on each restart and when it can commit the offset. Explain
+   which boundary owns a duplicate raw file and which owns a duplicate
+   curated trade.
+4. With an empty queue, 10,000 messages arrive per second and 1,000 leave
+   per second for 10 seconds. At that point service rises to 16,000 per
+   second and arrivals continue unchanged. Calculate the backlog at
+   10 seconds and when it reaches zero.
 
-1. Does this create a gap or a duplicate in the raw landing?
-2. Which stage is responsible for making that outcome harmless: the broker,
-   the raw landing write, or the load into `curated_trades`?
-3. Which field in the event envelope makes that stage's job possible?
+Hand in the two send traces, the restart decisions, and your queue arithmetic.
+Check the traces offline from the repository root.
+
+```bash
+companion/.venv/bin/python companion/labs/delivery_recovery.py
+```
 :::
 
 ## Ingestion Design Checklist
@@ -453,7 +466,7 @@ An ingestion pipeline is production-ready when it can fail, retry, replay, and e
 ## Further Learning {#sec02-further-learning}
 
 - Apache Kafka documentation, ["Message Delivery Semantics"](https://kafka.apache.org/documentation/#semantics), *Apache Kafka documentation*. Accessed 18 September 2026. Expands on the at-most-once, at-least-once, and exactly-once distinctions used in the delivery-semantics table above.
-- Apache Kafka documentation, ["Producer Configs"](https://kafka.apache.org/documentation/#producerconfigs), *Apache Kafka documentation*. Accessed 18 September 2026. Documents the idempotent-producer setting referenced in the Idempotency section's discussion of safe retries.
+- Apache Kafka documentation, ["Producer Configs"](https://kafka.apache.org/documentation/#producerconfigs), *Apache Kafka documentation*. Accessed 18 September 2026. Describes Kafka's idempotent producer option and its requirements. The local lab models a broker that appends each successful send independently.
 - Debezium documentation, ["Debezium Architecture"](https://debezium.io/documentation/reference/stable/architecture.html), *Debezium documentation*. Accessed 18 September 2026. Explains how a CDC connector reads a database's transaction log, the mechanism behind the Change Data Capture section above.
 - Binance Spot API documentation, ["Trade Streams"](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams), *Binance API documentation*. Accessed 18 September 2026. The authoritative field reference for the `btcusdt@trade` payload the capstone producer normalizes; check it before adapting the producer skeleton, since exchange payloads can change.
 - Nasdaq, ["MoldUDP64 Protocol Specification"](https://nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf), *Nasdaq Trader*. Accessed 26 September 2026. Specifies retransmission requests as one feed-specific response to missed packets; it is not the recovery policy implemented by the synthetic `SIM` fixture.

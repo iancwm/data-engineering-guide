@@ -2,18 +2,18 @@
   type=swimlane,
   width=\textwidth,
   label={fig:sec06-reconciliation-flow},
-  caption={Reconciliation explains a closed UTC interval from source delivery through publication: accepted attempts, quarantined records, duplicate attempts, distinct trade keys, and finalized hourly counts remain separate evidence.},
+  caption={Reconcile a closed UTC interval and input snapshot from deliveries through bar trade counts. Compare selected revisions as well as keys so an unchanged count cannot hide a stale fact.},
   source={Author's synthesis.},
-  description={A reconciliation swimlane flows from source count to received raw attempts, then separates accepted, quarantined, and duplicate attempts. Accepted records become distinct trade keys in curated trades, whose count is compared with the trade fact and finalized hourly aggregate count. Any mismatch goes to an exception queue. Each comparison refers to the same closed event-time interval but states its own grain.}
+  description={Received attempts are accounted for as accepted or quarantined. Accepted attempts resolve to curated trade keys and selected revisions, compared against the fact table. The count of facts is compared with the sum of trade counts in hourly bars. A mismatch blocks publication. Comparisons share a closed UTC interval and input snapshot.}
 ]
 \begin{reportswimlane}[lanes={Source,Raw accounting,Curated and models,Action},lane spacing=1.45,width=12.2]
   \lanestep{source-count}{Source}{source delivery count}{1}
   \lanestep{raw-count}{Raw accounting}{received raw attempts}{2}
   \lanestep{accepted}{Raw accounting}{accepted and duplicate attempts}{3}
   \lanestep{quarantine}{Action}{quarantine error code}{3}
-  \lanestep{trade-keys}{Curated and models}{distinct trade keys}{4}
-  \lanestep{hourly}{Curated and models}{finalized hourly count}{5}
-  \lanestep{exception}{Action}{exception queue}{5}
+  \lanestep{trade-keys}{Curated and models}{curated keys and revisions}{4}
+  \lanestep{hourly}{Curated and models}{facts and bar trade counts}{5}
+  \lanestep{exception}{Action}{block on mismatch}{5}
   \laneflow{source-count}{raw-count}
   \laneflow{raw-count}{accepted}
   \handoff{accepted}{trade-keys}

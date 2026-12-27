@@ -1,13 +1,16 @@
 \begin{diagram}[
-  type=tree,
+  type=flow,
   label={fig:sec03-partition-pruning},
-  caption={Partition pruning uses the query predicate to read the matching event-time partition and skip unrelated partitions.},
+  caption={The explicit Hive predicates select one of three files in DuckDB 1.1.3. The query still applies the half-open event-time range to rows in the selected file.},
   source={Author's synthesis.},
-  description={A query predicate for one event date branches into a matching partition whose files are read and other partitions whose files are skipped. The figure explains the read decision, not a specific storage engine.}
+  description={The query filters Hive keys event date to 2026-09-07 and event hour to 02. One branch reads the 02:00 file and applies the timestamp predicate. The other branch skips the 03:00 and 04:00 files.}
 ]
-\begin{reporttree}[kind=hierarchy]
-  \root{\rkcode{event_date} = target}
-  \branch{Matching partition}{Files read}
-  \branch{Other partitions}{Files skipped}
-\end{reporttree}
+\node[rk node,text width=4.5cm,align=center] (keys) at (0,0)
+  {\rkcode{event\_date} = 2026-09-07\\\rkcode{event\_hour} = 02};
+\node[rk node,text width=3.8cm,align=center] (read) at (-2.4,-1.9)
+  {\textbf{02:00 directory}\\Read 1 file\\Filter rows by event time};
+\node[rk node,text width=3.8cm,align=center] (skip) at (2.4,-1.9)
+  {\textbf{03:00 and 04:00 directories}\\Skip 2 files};
+\flowedge{keys}{read}
+\flowedge{keys}{skip}
 \end{diagram}

@@ -65,7 +65,9 @@ When an incident occurs, preserve the evidence needed to reconstruct it: code an
 
 ## Cost Management
 
-Cost is part of correctness for a production data system. A pipeline that meets its latency target by consuming an unreasonable amount of compute, storage, or network capacity is not complete. Cost should be considered alongside reliability and performance, not optimized in isolation.
+Cost is a production constraint alongside correctness, reliability, and
+latency. Track the cost of work that fails or has to be repeated as well as
+the cost of successful runs.
 
 For the connecting scenario, cost management means attributing the unexpected increase to a workload or owner and applying a control that brings it back within the agreed budget.
 
@@ -87,7 +89,7 @@ such as cost per retained terabyte, interval, run, monitored asset, or dashboard
 refresh. Products may collapse several lifecycle stages, but the conceptual
 boundaries still matter for ownership, evidence, cost, and exit planning.
 
-## Architecture Patterns
+## Architecture Patterns {#sec08-architecture-patterns}
 
 Architecture patterns are useful vocabulary for discussing trade-offs, not templates to copy. They operate at different levels and can be combined: Lambda and Kappa describe processing paths, medallion describes data organization, and data mesh describes an organizational model. The pattern-comparison table keeps the choice tied to a workload and its main risk.
 
@@ -122,7 +124,11 @@ In the connecting scenario, this means asking whether the architecture can expla
 
 ## Practitioner Discussion: Data Contracts
 
-Section 7 defines data contracts and provides the `lst:sec07-data-contract` YAML example. At this level, the conclusion is practical: contracts become more formal as independent producers and consumers increase. A small project may need only a versioned schema, an owner, and a change rule; a shared dataset needs explicit schema, meaning, freshness, quality, compatibility, and response responsibilities.
+The [curated-trades contract](#sec07-data-contracts) shows the commitments
+that independent producers and consumers need. A small project can start
+with a versioned schema, an owner, and a change rule. Shared data products
+also need clear semantics, quality and freshness expectations, a migration
+policy, and someone responsible for responding to failures.
 
 Tools may change, but those responsibilities remain. In the connecting scenario, the contract and ownership record identify who must respond and what freshness and quality were promised; they do not guarantee that the data is good, so boundary checks and an appropriate migration window still matter.
 
@@ -141,10 +147,39 @@ Products may bundle boundaries, but ownership, failure diagnosis, cost, and exit
 planning remain distinct. Name the capability first so a product change does not
 change the architecture by accident.
 
-::: practice
-**Apply the connecting failure scenario.** Its dashboard is showing BTC/USD prices that are six hours old. The page loads normally and shows no error to the viewer. Using the platform-boundaries figure, which boundary should the on-call engineer check first — ingestion, storage, orchestration, or serving — and why?
+## Checkpoint: Where Did Freshness Stop? {#sec08-stale-dashboard}
 
-**Answer.** Check orchestration first. A dashboard that loads without error but shows stale data is the signature of a scheduled job that stopped running, is stuck, or silently skipped a run, not of a serving-layer bug: serving only renders whatever `fct_hourly_ohlcv` currently holds. Confirm whether the job that rebuilds `fct_hourly_ohlcv` actually ran and completed on schedule. If it did, move one boundary upstream and check ingestion for whether new `raw_trades` records are still landing; only after both come back healthy should storage or serving be suspected.
+It is 16:00 UTC. In two independent incidents the BTCUSDT dashboard loads
+normally but displays 10:00 UTC as its latest finalized bar. A healthy
+dashboard should show at least the bar for `[14:00, 15:00)`. The times
+below describe the same exchange and asset in both incidents.
+
+::: {#tbl:sec08-stale-dashboard-evidence}
+Table: Evidence at the pipeline and serving boundaries. All times are UTC.
+
+| Observation | Incident A | Incident B |
+| --- | --- | --- |
+| Latest durable raw arrival | 15:58 | 10:58 |
+| Latest published final bar start | 14:00 | 10:00 |
+| Run due at 15:17 for the 14:00 bar | Published successfully | Blocked: expected input missing |
+| Last successful BI extract refresh | 11:20 | 15:20 |
+:::
+
+::: practice
+**Design exercise.** Use the evidence table and the platform boundaries
+figure to make a diagnosis.
+
+1. State the first query or observation that distinguishes a stale extract
+   from stale published data. Specify the asset and finalization filter or
+   other evidence needed for a fair comparison.
+2. For each incident, name the owner you would contact and one check that
+   could confirm or disprove your diagnosis.
+3. For incident B, give one observation that would distinguish an upstream
+   outage from a stopped consumer, and say what to tell dashboard users
+   while you investigate.
+
+Submit the discriminating check and your two diagnoses. Compare them with
+the Section 8 answer in `companion/exercises/README.md`.
 :::
 
 ## Selecting Tools and Managing Trade-offs
@@ -162,9 +197,24 @@ Managed services usually reduce infrastructure work, provide integrated scaling 
 
 Use a managed option by default when the team is small, the operational requirement is urgent, or the capability is not a source of competitive advantage. Consider self-managed or open-source components when portability, deep customization, local deployment, or existing operational expertise justifies the additional work. A hybrid is often reasonable: managed storage or warehouse services with open formats and version-controlled transformation code. Record the trade-off and the exit cost rather than treating one operating model as universally superior. In the connecting scenario, diagnose the missing capability and accountable owner before adding another platform to solve the symptom.
 
-**Choosing a Stack Under Constraints.**
+## Design Exercise: Choose a Stack Under Constraints {#sec08-stack-tradeoff}
 
-The right default depends on who must learn, operate, and explain the system. Keep a learner's path small and reproducible; favor managed services when operating burden dominates; standardize capability interfaces, ownership, identity, lineage, and contracts across an enterprise; and prioritize immutable evidence, access audit, retention, correction provenance, and reproducibility where regulation demands it. These are selection biases, not vendor stacks. Change them when measured freshness, volume, recovery, portability, regulatory, or team constraints require it.
+You own a daily analytical pipeline. Your budget is at most $1 per
+successfully published interval and the delivery target is within 60
+minutes. In the same ten-interval pilot, option A cost $7.20 and published
+six intervals. Option B cost $8.00 and published all ten. Both met the
+60-minute target on their successful intervals. The costs include work
+on failed attempts and retries.
+
+::: practice
+1. Calculate the cost per successfully published interval for each option
+   and choose a stack for the next pilot.
+2. State the trade-off behind that choice and one measurement you would
+   collect over the next workload sample.
+
+Submit your two calculations and a one-paragraph decision record. Compare
+it with the Section 8 answer in `companion/exercises/README.md`.
+:::
 
 ## Minimum Viable Stack and Learning Order
 

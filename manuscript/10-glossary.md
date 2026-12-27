@@ -1,79 +1,77 @@
 # Section 10 - Glossary
 
-**API**: An interface that lets software systems exchange data or functionality.
+## Concepts in Practice {#sec10-concept-exercises}
 
-**Asset**: A named data product, such as a table, partition, file set, or feature dataset, whose updates can trigger dependent work.
+Use this lookup to find the working definition and revisit the decision
+in an exercise.
 
-**Availability time**: The earliest time a validated value could be used by a specified pipeline or research process.
+::: {#tbl:sec10-concept-exercises}
+Table: Worked examples and retrieval exercises.
 
-**Backfill**: Rerunning a pipeline for historical periods.
+| Concept | Worked example | Exercise |
+| --- | --- | --- |
+| Grain | [Choose row meaning](#sec04-grain) | [Count trades](#sec01-checkpoint-grain) |
+| Delivery and idempotency | [Delivery guarantees](#sec02-delivery-semantics) and [safe redelivery](#sec02-idempotency) | [Trace a lost acknowledgement](#sec02-checkpoint-delivery) |
+| Partition pruning | [Use Hive partition keys](#sec03-partition-pruning) | [Compare three DuckDB plans](#sec03-checkpoint-pruning) |
+| Lookback and replay | [Rebuild a scoped interval](#sec04-replay) | [Replay and correct a trade](#sec09-replay) |
+| Watermark and grace | [Apply the finalization boundary](#sec04-window-finalization) | [Predict when a bar finalizes](#sec04-checkpoint-lookback) |
+| Transient failure | [Choose a retry policy](#sec05-retries) | [Choose whether to retry](#sec05-checkpoint-retries) |
+| Reconciliation | [Compare one scope across stages](#sec06-reconciliation) | [Find why an interval does not balance](#sec06-checkpoint-reconciliation) |
+| Compatibility | [Read the curated-trades contract](#sec07-data-contracts) | [Test a rename and unit change](#sec07-schema-compatibility) |
+| Availability time | [Select a decision-time revision](#sec04-point-in-time) | [Find a later revision leaking into D1](#sec09-specialization) |
+| Scoped feed recovery | [Trace a sequence gap and repair](#sec02-late-data) | [Predict the scope that stays incomplete](#sec09-specialization) |
+:::
 
-**Backpressure**: A flow-control response that slows or buffers producers when downstream systems cannot keep up.
+## Terms for Quick Lookup
 
-**Batch processing**: Processing data in bounded chunks on a schedule or trigger.
+**API** lets systems exchange data or functionality. An **asset** is a
+named data product whose updates can trigger work. **Availability time**
+is when a validated revision can first be used by a specified consumer.
 
-**Change data capture**: Capturing database inserts, updates, and deletes, often from transaction logs.
+**Backfill** reruns a historical interval. **Backpressure** slows or
+buffers producers when downstream cannot keep up. **Batch processing**
+handles bounded groups of records.
 
-**Checkpoint**: Durable progress information that lets a streaming job resume from a known position after a failure.
+**Change data capture** records source inserts, updates, and deletes. A
+**checkpoint** records durable progress. A **DAG** is a directed acyclic
+graph of tasks and dependencies.
 
-**DAG**: Directed acyclic graph; a workflow structure with tasks and dependencies.
+A **data catalog** helps users find and understand assets. A **data
+contract** defines producer and consumer expectations. A **data lake**
+stores raw and processed data. A **data lakehouse** adds managed tables
+and analytical capabilities to a lake.
 
-**Data catalog**: A system for discovering, documenting, and governing data assets.
+**Data lineage** records where data came from and how it was transformed
+or consumed. A **data mart** serves a specific business area. **Data
+observability** collects evidence to explain unexpected data states.
 
-**Data contract**: An agreement defining expected schema, meaning, quality, and freshness between producers and consumers.
+A **data pipeline** repeatably moves and transforms data. **Data quality**
+is fitness for a specified use. A **data warehouse** serves analytical
+queries. **Delivery semantics** describe loss and duplication guarantees.
 
-**Data lake**: A storage system for large-scale raw and processed data, often on object storage.
+**Durable landing time** marks persistence. **ELT** transforms after
+loading the target, and **ETL** transforms before loading. **Event time**
+is when the source says the event happened.
 
-**Data lakehouse**: An architecture combining data lake flexibility with warehouse-like management features.
+A **feature store** manages reusable model features. **Freshness** is age
+relative to a specified clock and target. **Grain** is what one row
+represents. **Idempotency** preserves the result on a same-input, same-scope rerun.
 
-**Data lineage**: A record of where data came from and how it was transformed.
+**Orchestration** coordinates work and run state. **Partitioning** organizes
+data into subsets. **Partition pruning** skips excluded partitions.
+A **point-in-time query** selects versions available by a stated decision,
+then applies the business-time rule.
 
-**Data mart**: A curated dataset or schema designed for a specific business area or use case.
+**Producer receipt time** marks acceptance from the source. Name the clock
+when using “ingestion time.” **Quarantine** isolates suspect input.
+**Reconciliation** compares counts, keys, or revisions across the same scope.
 
-**Data observability**: The practice of collecting enough signals and context to explain unexpected data or pipeline states.
+A **revision** identifies a version of a logical observation. **Schema
+drift** is changing source structure. An **SLO** is a measured
+service-level target. A **source of truth** resolves conflicting values.
 
-**Data pipeline**: A repeatable process that moves and transforms data.
-
-**Data quality**: The fitness of data for a particular use.
-
-**Data warehouse**: A system optimized for analytical queries and reporting.
-
-**Delivery semantics**: The guarantee a system makes about message loss and duplication, such as at-most-once or at-least-once delivery.
-
-**ELT**: Extract, load, transform; loading raw data first and transforming it in the target platform.
-
-**ETL**: Extract, transform, load; transforming data before loading it into the target platform.
-
-**Event time**: The time an event happened according to its source, which may differ from when the platform received it.
-
-**Feature store**: A system for managing reusable machine learning features for training and serving.
-
-**Freshness**: How up to date a dataset is relative to expectations.
-
-**Grain**: The meaning of one row in a dataset.
-
-**Idempotency**: The property that rerunning a process with the same input produces the same result.
-
-**Ingestion time**: The time a data platform received or durably recorded an event.
-
-**Orchestration**: Coordinating scheduled and dependent workflow tasks.
-
-**Partitioning**: Organizing data into subsets, often by date or another key, so that reads and maintenance can be scoped.
-
-**Point-in-time query**: A query that selects only versions available by a stated decision time and then applies the business-valid or observation-period rule visible at that time.
-
-**Quarantine**: An isolated location for malformed or suspect records kept for investigation or later correction.
-
-**Revision**: A retained version of a logical observation, with its own identity and availability time.
-
-**Schema drift**: Changes in source data structure over time.
-
-**SLO (service-level objective)**: A target for a service or data product, such as a freshness or availability objective.
-
-**Source of truth**: The authoritative system or dataset used to resolve conflicting values.
-
-**Streaming**: Processing data continuously as it arrives.
-
-**Table format**: A metadata and transaction layer that manages files as a table, such as Delta Lake, Iceberg, or Hudi.
-
-**Watermark**: A progress boundary used to decide how much event-time data is expected to have arrived and when a window can be finalized.
+**Streaming** processes data as it arrives. A **table format** adds
+metadata and transactions over files. A **transient failure** can clear
+without changing the input or code. A **watermark** estimates event-time
+progress. With a separate **allowed-lateness** grace, an hour can finalize
+when progress reaches its end plus that grace.

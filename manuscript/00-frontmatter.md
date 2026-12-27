@@ -54,10 +54,10 @@ Table: Four routes through this guide.
 | Explore finance data engineering | Follow the optional notes in Sections 2-9 and run the synthetic, offline labs in `companion/finance/`. |
 :::
 
-Before the lifecycle survey in Section 1, consider running the guide's own
-worked pipeline. It is the exact BTCUSDT trade pipeline every later section's
-capstone continuation builds on, reduced to a bounded, offline fixture: no
-credentials, no network access, and no Kafka or Airflow to install.
+Before the lifecycle survey in Section 1, try the offline BTCUSDT companion.
+It runs against bounded fixtures without credentials or services. The chapters
+use its data contract while showing how a fuller deployment could connect to
+an event broker and an orchestrator.
 
 ::: practice
 **Practice.** From the repository root:
@@ -68,37 +68,27 @@ companion/.venv/bin/pip install duckdb==1.1.3 pytest==8.3.4
 companion/.venv/bin/python companion/scripts/run_all.py
 ```
 
-The script loads 49 hand-authored synthetic BTCUSDT trade events, deduplicates
-them into 48 trades, aggregates those trades into 3 hourly OHLCV bars, and
-runs ten quality and reconciliation checks before printing `PASSED`. See
-`companion/README.md` for full setup and troubleshooting notes, and the
-guide's repository at
-[iancwm/data-engineering-guide](https://github.com/iancwm/data-engineering-guide)
-for the companion path's full source under `companion/`.
-
-Expected result: **49 raw events -> 48 deduplicated trades -> 3 hourly OHLCV
-bars, with all ten quality checks passing.**
+Expect **49 received and accepted attempts, one identical redelivery, 48
+current curated trades, 48 facts, and three hourly bars**. The three bars
+should have a combined `trade_count` of 48. Read the reconciliation summary
+before trusting `PASSED`. The companion README explains the counts and the
+run report. [Guide repository](https://github.com/iancwm/data-engineering-guide)
 :::
 
-The count dropping from 49 to 48, and the checks that pass afterward, are the
-point -- not the script exiting successfully. One of the 49 events is an exact
-redelivery of an earlier trade, and the pipeline has to recognize and drop it
-rather than double-count it. Two more events arrive out of the order they
-occurred in, and a fourth arrives late for an hour that has already mostly
-closed, so the pipeline has to treat "when a record arrived" and "when the
-trade actually happened" as two different clocks. A successful exit code
-alone would not tell you any of that was handled correctly; the row counts
-and the ten passing checks are the evidence, and the pipeline can be re-run
-from scratch and reproduce the same evidence every time.
+The delivery record keeps both copies of the redelivered trade. The current
+table contains one row for that key, and its volume contributes to a bar once.
+The default command rebuilds the modeled database from scratch. In Section 9
+you will reuse the same database to verify safe replay and repair a bounded
+hour after a correction.
 
 Each later section returns to a piece of this same pipeline:
 
 - Section 2 explains why the raw events needed deduplication in the first
   place, and how late and out-of-order arrivals are handled at ingestion.
-- Section 3 shows the partitioned Parquet and local lakehouse layer the raw
-  events land in.
-- Section 4 shows the actual SQL that performs the deduplication and the
-  hourly OHLCV aggregation.
+- Section 3 shows how storage separates delivery attempts from current
+  curated trades, then demonstrates Hive partition pruning in DuckDB.
+- Section 4 shows the scoped staging projection, hourly OHLCV aggregation,
+  and window-end finalization rule.
 - Section 5 explains how an orchestrator would run these same stages in
   dependency order, with retries and backfills.
 - Section 6 shows the quality checks that produced the `PASSED` line.

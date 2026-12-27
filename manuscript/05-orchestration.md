@@ -129,7 +129,7 @@ Appending to a destination on every retry is unsafe unless the destination dedup
 
 Task granularity is a trade-off. One enormous task is difficult to retry and hides progress. Thousands of tiny tasks increase scheduler overhead and can overwhelm the control plane. A useful boundary is a meaningful, independently testable unit such as one table partition, one bounded API page group, or one model layer.
 
-## Retries and Timeouts
+## Retries and Timeouts {#sec05-retries}
 
 Retries are appropriate for transient failures: a temporary network error, rate limit, unavailable database, or worker interruption. They are usually not appropriate for deterministic failures such as an invalid SQL statement, a breaking schema change, a missing required credential, or a violated business rule. Retrying those failures delays diagnosis and may increase damage.
 
@@ -308,18 +308,22 @@ The crypto project contains a useful boundary between streaming services and orc
 
 A practical hourly workflow is:
 
-1. wait for the raw trade partition to be marked complete;
-2. validate schema, timestamps, and duplicate trade identifiers;
-3. compact or commit the hourly Parquet or table partition;
-4. build the hourly aggregate for each asset and exchange;
-5. run quality checks and publish the aggregate asset.
+1. wait for the raw scope and capture its committed manifest or snapshot;
+2. validate the records, account for redeliveries, and select canonical trades;
+3. stage the affected trade facts and complete hourly bars;
+4. reconcile staged output against the captured input and check finalization;
+5. publish the validated result atomically, or keep the previous version and alert the owner.
 
-The workflow is data-aware: the hourly aggregate waits for a complete raw partition and successful checks. If an hour is corrected, rerun that hour with the same partition key. Limit concurrent historical hours so a repair does not overwhelm the local broker, object store, or query engine.
+The gate needs both time eligibility and evidence that the staged data agrees
+with its inputs. If an hour is corrected, rerun that hour with the same
+partition key. Limit concurrent historical hours so a repair stays within
+the source and query engine capacity.
 
-**Illustrative.** The following Airflow-style definition keeps the scheduler
-focused on intervals, retry policy, and dependencies. The transformation SQL
-remains in version-controlled models so it can be tested and rerun outside the
-orchestrator.
+**Illustrative.** The Airflow 3-style definition shows scheduling and failure
+policy. The project-specific functions represent the input snapshot, model
+staging, and quality gate. An hourly UTC schedule covers `[04:00, 05:00)`
+for the example run that becomes schedulable at 05:00. A grace period or
+late input can delay publication without shifting the data interval.
 
 ::: {#lst:sec05-capstone-dag}
 Listing: Hourly capstone workflow definition.
@@ -327,44 +331,45 @@ Listing: Hourly capstone workflow definition.
 ```python
 from datetime import timedelta
 
-from airflow import DAG
-from airflow.operators.python import PythonOperator
-from airflow.utils.dates import days_ago
+from pendulum import datetime
+from airflow.sdk import dag, get_current_context, task
 
 
-with DAG(
-    dag_id="crypto_hourly_models",
-    start_date=days_ago(2),
-    schedule="5 * * * *",
+@dag(
+    start_date=datetime(2026, 9, 7, tz="UTC"),
+    schedule="@hourly",
     catchup=True,
     max_active_runs=2,
-    default_args={
-        "retries": 2,
-        "retry_delay": timedelta(minutes=5),
-        "execution_timeout": timedelta(minutes=20),
-    },
-) as dag:
-    wait_for_raw = PythonOperator(
-        task_id="wait_for_raw_partition",
-        python_callable=wait_for_complete_partition,
-    )
-    build_models = PythonOperator(
-        task_id="build_models",
-        python_callable=run_dbt_for_data_interval,
-    )
-    validate_and_publish = PythonOperator(
-        task_id="validate_and_publish",
-        python_callable=run_blocking_quality_checks,
-    )
+    default_args={"execution_timeout": timedelta(minutes=20)},
+)
+def crypto_hourly_models():
+    @task(retries=2, retry_delay=timedelta(minutes=5))
+    def capture_input():
+        run = get_current_context()
+        return capture_committed_snapshot(
+            run["data_interval_start"], run["data_interval_end"]
+        )
 
-    wait_for_raw >> build_models >> validate_and_publish
+    @task(retries=0)
+    def validate_and_publish(snapshot_id):
+        candidate = stage_for_interval(snapshot_id)
+        check_before_publish(candidate)
+        return commit_candidate(candidate)
+
+    validate_and_publish(capture_input())
+
+
+crypto_hourly_models()
 ```
 :::
 
-In a real DAG, the callables receive the run's UTC data interval and publish
-only after the quality gate succeeds. The example's retry policy is for
-transient infrastructure failures; deterministic test failures should stop
-the task and go to the runbook.
+Input capture may retry temporary availability errors. A known permanent
+error can fail it immediately, for example with `AirflowFailException`.
+When capture exhausts its attempts, the dependency keeps the gate from
+running. The gate itself uses zero automatic retries in this example. Its
+output becomes visible only after the checks and commit succeed. Pass a
+durable snapshot identifier between tasks so a worker restart can recover
+the same scope.
 
 The capstone handoff is `curated_trades → scheduled lookback model → quality
 gate`. Section 6 consumes the run metadata, output interval, and failure state
@@ -375,20 +380,22 @@ data interval, retrying deterministic validation errors, hiding transformation
 logic in scheduler callbacks, and launching a backfill without concurrency or
 source-rate controls all make recovery less safe.
 
-## Checkpoint: Should This Failure Retry?
+## Checkpoint: Should This Failure Retry? {#sec05-checkpoint-retries}
 
 ::: practice
-**Practice.** In the hourly capstone DAG (Listing sec05-capstone-dag), the
-`validate_and_publish` task fails because it finds duplicate trade
-identifiers inside the hour's partition. The DAG's `default_args` give every
-task 2 retries with a 5-minute delay.
+An hourly run becomes schedulable at 05:00 UTC on 7 September. Input capture
+starts at 05:00, times out immediately, and takes the first five-minute
+retry. On the next attempt it captures the committed snapshot. In a separate
+case, capture succeeds at once but the staged facts contain duplicate logical
+trade keys.
 
-1. Predict what happens across both retry attempts.
-2. Decide whether this failure should consume the retry budget, and justify
-   it using the transient-versus-deterministic distinction from the Retries
-   and Timeouts section.
-3. State what should happen instead: which downstream step should stay
-   blocked, and who should be notified.
+1. Give the precise UTC data interval for both runs and the earliest retry
+   time in the first case. Which asset does a successful retry unblock?
+2. Predict the gate result in the duplicate-fact case. Name the asset held
+   back, the owner to notify, and two pieces of evidence to include.
+3. If capture failed on every attempt, how many attempts would it make?
+   Explain why delaying the next scheduled hour would leave the failed
+   interval unrepaired.
 :::
 
 ## Orchestration Design Checklist
@@ -408,11 +415,9 @@ Before implementing a workflow, define:
 - validation and publication gates;
 - logs, run metadata, alert routing, and a repair runbook.
 
-A workflow is production-ready when it can explain what it is processing, wait for the right inputs, fail without corrupting outputs, retry within a bounded policy, recover historical intervals, and avoid overwhelming its dependencies. The orchestration layer should make those guarantees visible rather than leaving them implicit in task code.
-
 ## Further Learning {#sec05-further-learning}
 
-- Apache Airflow documentation, ["DAGs"](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html), *Apache Airflow documentation*. Accessed 18 September 2026. Explains `catchup` and running a DAG across past intervals, the mechanism behind the Backfills and Reprocessing section above.
-- Apache Airflow documentation, ["Tasks"](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html), *Apache Airflow documentation*. Accessed 18 September 2026. Documents `retries`, `retry_delay`, and `execution_timeout`, the parameters set in the capstone DAG listing's `default_args`.
-- Apache Airflow documentation, ["Deferrable Operators & Triggers"](https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/deferring.html), *Apache Airflow documentation*. Accessed 18 September 2026. Describes how a deferrable sensor releases its worker slot while waiting, the rescheduling mode named in the Sensors and Data Assets section.
-- Dagster documentation, ["Defining Assets"](https://docs.dagster.io/concepts/assets/software-defined-assets), *Dagster documentation*. Accessed 18 September 2026. Shows the asset-oriented model referenced in the Data-Aware Scheduling section and the orchestration-tooling table.
+- Apache Airflow documents historical scheduling and `catchup` in [DAGs](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html).
+- Apache Airflow explains retry and fail-fast settings in [Tasks](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html).
+- Apache Airflow shows how waiting releases worker slots in [Deferrable Operators & Triggers](https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/deferring.html).
+- Dagster explains scheduling around data products in [Defining Assets](https://docs.dagster.io/concepts/assets/software-defined-assets).

@@ -34,7 +34,7 @@ For market, pricing, or fundamental datasets, these dimensions become concrete. 
 
 ## Market-Data Checks in the Optional Finance Lab
 
-The existing BTCUSDT companion checks a bounded trade-only fixture. It can
+The BTCUSDT companion checks a bounded trade-only fixture. It can
 check positive prices and quantities, duplicate trade keys, received-versus-
 accepted counts, and hourly reconciliation. The optional finance fixtures add
 checks for selected revisions being available by each decision, unique
@@ -178,16 +178,19 @@ Table: Quality and reliability tooling categories.
 
 Tooling does not create trust by itself. Trust comes from meaningful checks, clear ownership, good runbooks, and a habit of learning from incidents.
 
-## Capstone Continuation: Operationalizing Trust
+## Capstone Continuation: Operationalizing Trust {#sec06-reconciliation}
 
-The final core milestone consumes the outputs from Sections 2 through 4: the raw event files and manifest, the `curated_trades` table, `stg_trades`, `fct_trades`, and `fct_hourly_ohlcv`. It does not treat a successful job status as proof that the data is correct.
+The quality gate starts with the raw delivery evidence and checks the
+accepted and quarantined attempts, `curated_trades`, `fct_trades`, and
+`fct_hourly_ohlcv` from a named input snapshot. A successful job status is
+evidence the job ran. The gate checks what it produced.
 
 The quality checks use the same project contract throughout:
 
 - The source is Binance Spot `BTCUSDT` trade data, with logical key `(exchange_name, asset_symbol, source_trade_id)`.
 - `event_timestamp` records when the trade happened; `ingested_at` records when the producer received the event and assigned its envelope. Both are timezone-aware UTC timestamps; durable file-write time is tracked as `landed_at` in the manifest.
 - `event_date` and `event_hour` are event-time partitions. Late events may revise an older partition, so checks run over a documented lookback window and only finalize an hourly interval after the allowed-lateness period.
-- `stg_trades` and `fct_trades` have one row per unique trade key. `fct_hourly_ohlcv` has one row per exchange, asset, and UTC hour; its row count should not be compared directly with the trade fact's row count.
+- `accepted_trade_attempts` can contain identical redeliveries and older revisions. `curated_trades`, logical staging, and `fct_trades` resolve to one current row per unique trade key. `fct_hourly_ohlcv` has one row per exchange, asset, and UTC hour. Compare its summed `trade_count` with fact row counts for matching hours.
 
 One possible implementation:
 
@@ -198,26 +201,25 @@ One possible implementation:
 5. Add freshness checks for the distinct clocks: compare the latest manifest or table `landed_at` with the expected pipeline schedule, measure the gap between `ingested_at` and `event_timestamp` as source delay, and compare `event_timestamp` with a source heartbeat or an active-source expectation. A quiet exchange is not automatically an ingestion failure.
 6. Add volume checks: compare current finalized UTC-hour trade counts with a documented historical baseline, allowing for market-activity changes and the initial warm-up period.
 
-The reconciliation flow keeps counts comparable by naming the interval and
-grain at every boundary. Duplicate delivery attempts are evidence of an
-at-least-once path; they are not silently treated as distinct trades.
+The reconciliation flow names the interval, snapshot, and grain at every
+boundary. Separate identical redeliveries from superseded revisions. An old
+and a corrected copy of one trade can produce the same key count while
+carrying different prices or quantities, so compare the selected revision
+and values as well.
 
 [[REPORTKIT-VISUAL:fig:sec06-reconciliation-flow]]
 
-7. Add reconciliation checks for each closed event-time interval. Verify that accepted raw attempts plus quarantined records explain all received records; count duplicate accepted attempts separately; then verify that the distinct trade-key count in `stg_trades` agrees with `fct_trades`, and that the sum of `trade_count` in finalized hourly aggregates agrees with the fact table for the same interval.
-8. Quarantine malformed records under a path such as
-   `quarantine/trades/{event_date}/{event_hour}/...`, retaining the raw
-   payload, `ingested_at`, and an actionable error code instead of silently
-   dropping records.
+7. Verify that accepted attempts plus quarantined attempts explain all received records. Reconcile canonical keys and revision values with the facts, then compare `SUM(trade_count)` with the fact count for the same snapshot, asset, and hours. A physically empty result can pass a null or uniqueness test because it contains no offending rows. It can pass reconciliation only if the input evidence explains the empty scope.
+8. Retain the raw payload or its reference, receipt metadata, and a concrete error code for quarantined attempts. Partition by event time where known, or by receipt scope when an invalid record has no usable event timestamp.
 9. Document owners, expected refresh times, the allowed-lateness and lookback policies, and failure response steps.
 10. Publish or expose the curated models only after blocking checks pass; route warning-level anomalies to owners with enough context for investigation.
 
 Avoid hardcoded thresholds without thought. A rule such as `price < 100000` may be sensible today and wrong later. Prefer thresholds tied to domain logic, source specifications, or historical distributions, with room for legitimate regime changes.
 
-**Runnable with adaptation.** These dbt checks protect the model's grain and
-basic business rules. A composite-key test macro or a concatenated surrogate
-test key is still needed for the three-column logical key; reconciliation and
-freshness belong in additional project-specific checks.
+**Illustrative.** These dbt checks show schema, grain, and business-rule
+assertions using dbt-utils test names. Implement the separate reconciliation
+and freshness gates for the project. The local companion runs its own
+DuckDB assertions without dbt.
 
 ::: {#lst:sec06-dbt-tests}
 Listing: Core dbt tests for trade models.
@@ -240,15 +242,15 @@ models:
       - name: price
         tests:
           - not_null
-          - expression_is_true:
+          - dbt_utils.expression_is_true:
               expression: "> 0"
       - name: quantity
         tests:
           - not_null
-          - expression_is_true:
+          - dbt_utils.expression_is_true:
               expression: "> 0"
     tests:
-      - unique_combination_of_columns:
+      - dbt_utils.unique_combination_of_columns:
           combination_of_columns:
             - exchange_name
             - asset_symbol
@@ -258,22 +260,25 @@ models:
     columns:
       - name: hour_start_utc
         tests: [not_null]
+      - name: low_price
+        tests: [not_null]
       - name: high_price
         tests:
           - not_null
-          - expression_is_true:
+          - dbt_utils.expression_is_true:
               expression: ">= low_price"
       - name: trade_count
         tests:
           - not_null
-          - expression_is_true:
+          - dbt_utils.expression_is_true:
               expression: "> 0"
 ```
 :::
 
-The test names are illustrative because dbt packages and custom macros differ.
-The important boundary is that a failing blocking test prevents publication and
-retains enough run metadata to explain the affected interval.
+Publish only after all blocking checks pass. Record the failed comparison,
+snapshot, affected window, and owner when publication is withheld. For a
+local demonstration on previously published output, run the
+[Operational Control milestone](#sec09-failed-publication).
 
 ## Capstone Milestone Map
 
@@ -289,23 +294,24 @@ The completed capstone is therefore more than a set of tables. It is a reproduci
 counts at incompatible grains, alerting without an owner, and silently
 discarding quarantined records all turn quality checks into theatre.
 
-## Checkpoint: Does the Interval Reconcile?
+## Checkpoint: Does the Interval Reconcile? {#sec06-checkpoint-reconciliation}
 
 ::: practice
-**Practice.** For one finalized UTC hour, the pipeline reports 100,240
-received raw attempts, 15 records quarantined for a malformed price field,
-225 duplicate accepted attempts from an at-least-once retry, and 100,000
-distinct trade keys in `stg_trades`. `fct_hourly_ohlcv`'s `trade_count` for
-that same hour is 99,940.
+Inspect the same finalized BTCUSDT hour `[10:00, 11:00)` UTC and captured
+input scope `S17`. The delivery report shows 100,240 attempts, of which 15
+were quarantined and 100,225 were accepted. Of the accepted attempts,
+225 were identical redeliveries and none were superseded revisions. There
+are 100,000 canonical keys and 100,000 fact rows for `S17`. The bar candidate
+for that scope reports `trade_count = 99,940`.
 
-1. Predict whether the raw attempts, quarantined records, and duplicate
-   attempts reconcile against the 100,000 distinct trade keys.
-2. Decide whether the `fct_hourly_ohlcv` trade count agrees with `fct_trades`
-   for the same interval, and name the reconciliation check from step 7 above
-   that should have caught a mismatch before publication.
-3. Diagnose the 60-row shortfall: is it more consistent with a quarantine
-   defect, a grain mismatch, or trades that arrived after the hour was
-   finalized? State which additional check you would add.
+1. Calculate two balances, one from delivery attempts to accepted and
+   quarantined attempts, and one from accepted attempts to canonical keys.
+2. Decide whether to publish the candidate. Give the numerical discrepancy,
+   two plausible causes, and a query or observation that would distinguish
+   them. Name the scope and snapshot evidence you need.
+3. Suppose both counts later agree, but one fact still has an older price
+   for the same key. Name the comparison that detects it and one bar measure
+   that could be wrong.
 :::
 
 ## Quality and Reliability Checklist

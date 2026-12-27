@@ -1,0 +1,23 @@
+name: curated_trades
+version: 1.0.0
+owner: market-data-platform
+grain: one current valid trade per unique key
+freshness:
+  target: 5 minutes
+  from: durable landing time
+  to: time the curated revision becomes queryable
+classification: internal
+compatibility: backward-compatible additions only
+quality:
+  unique_key: [exchange_name, asset_symbol, source_trade_id]
+  rules:
+    - key fields and event_timestamp are required
+    - price and quantity are required and positive
+fields:
+  event_timestamp: {type: timestamp, timezone: UTC}
+  price: {type: decimal, unit: USDT per BTC}
+  quantity: {type: decimal, unit: BTC}
+change_policy:
+  breaking_change: require a new major version
+  migration_window: keep the previous contract usable
+  owner_notice: notify affected owners before deployment

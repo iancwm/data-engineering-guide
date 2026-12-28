@@ -102,12 +102,12 @@ Table: The data contract as a shared boundary between producer commitments and c
 | Consumer can depend on | A stable, testable shape and a defined change process | `change_policy` |
 :::
 
-The local fixture has 49 raw deliveries and 49 rows in
-`accepted_trade_attempts`, including one redelivery. The
-`curated_trades` contract applies after revision selection, at 48
-unique trade keys. The quality checks compare the selected trade keys and
-revision values before publication. See the
-[interval reconciliation checkpoint](#sec06-checkpoint-reconciliation).
+```reportkit assumption
+title: The contract starts at trade grain
+content: The fixture has 49 accepted deliveries, including one redelivery. The curated contract applies to the 48 unique trades after revision selection. Compare both the key and the chosen revision before publication.
+```
+
+Apply that difference in the [interval reconciliation checkpoint](#sec06-checkpoint-reconciliation).
 
 **Illustrative.** The listing below is an editable policy example, available
 as `companion/contracts/curated_trades.yml` in this repository. The local

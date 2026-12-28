@@ -46,11 +46,10 @@ count and interval being compared. These checks validate the teaching data
 and its query; they do not establish that a real market source is complete or
 authoritative.
 
-Stale or crossed quote checks need bid and ask records with explicit event and
-availability times. Those records are not in these labs, so the checks belong
-in a quote-data contract and must not be implied by a passing trade or price
-fixture. A sequence gap should block or mark the affected output incomplete
-until a feed-specific recovery decision has supplied the missing state.
+```reportkit limitationnote
+title: A trade fixture cannot validate quote quality
+content: Stale or crossed quote checks need bid and ask records with event and availability times. The local fixtures teach trade and price checks. A feed with a sequence gap should mark the affected output incomplete until recovery supplies the missing state.
+```
 
 The quality-loop figure shows this as a branch, not a straight pipeline. A contract sets the expectation and a test checks it; a passing test moves straight to publication. A failing test follows a separate, visually distinct exception path to an alert, and the alert forces an explicit decision to block, warn, or quarantine the affected data rather than a silent pass. That decision is what feeds back into the contract, so the next interval is checked against the same or a revised expectation instead of starting from nothing.
 
@@ -322,9 +321,13 @@ reading the [worked answer](#sec06-reconciliation-solution).
 
 Received attempts balance because `100,225 + 15 = 100,240`. Subtract
 225 identical redeliveries from the accepted count to get 100,000 canonical
-keys. There are no superseded revisions in this case. The 100,000 fact rows
-and the 99,940 trades in the candidate bar differ by 60. The new bar stays
-blocked.
+keys. There are no superseded revisions in this case.
+
+```reportkit metric
+label: 60 trades
+value: Candidate shortfall
+content: The candidate accounts for 99,940 trades against 100,000 facts in the same scope. Hold publication until you can explain the difference.
+```
 
 For BTCUSDT over `[10:00, 11:00)` UTC, check the candidate's input version
 and filter parameters against the `S17` run record. An older input can

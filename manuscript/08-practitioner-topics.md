@@ -206,8 +206,10 @@ with the [worked solution](#sec08-stale-dashboard-solution).
 
 ## Worked Solution: Diagnose the Stale Dashboard {#sec08-stale-dashboard-solution}
 
-**Hint.** Find the newest finalized bar in the published table and in
-the dashboard extract before inspecting run logs.
+```reportkit tipnote
+title: Compare the table with the dashboard extract
+content: Find the newest finalized bar in both places before inspecting run logs.
+```
 
 **Inspect.** The on-call engineer compares `MAX(hour_start_utc)` for the
 same exchange, BTCUSDT, and finalized-bar filter in both places. Expect
@@ -223,9 +225,10 @@ whose position advances while the consumer stalls points to ingestion.
 Until recovery, tell dashboard consumers that 10:00 is the last finalized
 bar and a newer publication is blocked.
 
-**Plausible wrong diagnosis.** Blaming the BI extract in both incidents
-ignores the 15:20 refresh in B and the fact that the published table itself
-ends at 10:00. Refreshing that extract again still reads stale data.
+```reportkit redflag
+title: An extract refresh cannot repair its source
+content: In incident B the extract already refreshed at 15:20. It still reads a published table that ends at 10:00. Confirm freshness at the published boundary before asking for another refresh.
+```
 
 ## Selecting Tools and Managing Trade-offs
 

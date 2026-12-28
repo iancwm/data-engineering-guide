@@ -488,22 +488,23 @@ than hard-coded numbers, so reordering remains safe.
 
 ### Callouts
 
-Use fenced divs with one of the approved classes:
+Use a fenced `reportkit` directive for a rendered semantic box. Give the
+reader an actionable heading and keep the body to one point.
 
-```markdown
-::: key-concept
-**Key concept.** An idempotent operation can be safely repeated.
-:::
-
-::: decision
-**Design decision.** Choose batch when the business latency target permits it.
-:::
+````markdown
+```reportkit decisionpoint
+title: Start with the freshness target
+content: Use the simplest schedule that meets the consumer's deadline.
 ```
+````
 
-The publication skill should map these classes to named LaTeX environments,
-with a plain paragraph fallback for HTML or unfiltered Markdown. Avoid raw
-LaTeX inside the manuscript unless a feature cannot be represented by the
-approved Markdown subset.
+Choose `principle` for a reusable rule, `decisionpoint` for a trade-off,
+`redflag` for a mistake with consequences, `evidencenote` for what to verify,
+`tipnote` for a next action, `assumption` or `limitationnote` for a boundary,
+and `deliverablenote` for an output the reader should save. Use `metric`
+for a single number that drives a decision. Use a comparison table for a
+set of measurements. Keep fenced `practice` and `checklist` divs for
+multi-step material that needs ordinary Markdown lists, links, or code.
 
 ### Code
 

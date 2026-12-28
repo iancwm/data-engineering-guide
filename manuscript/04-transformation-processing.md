@@ -62,10 +62,10 @@ Compare per-task input rows, spill bytes, and duration to test that diagnosis.
 For an exact count, count per customer in each input partition first, then
 shuffle and sum those partial counts by customer.
 
-**Self-check.** You double the workers and the slowest task still receives
-60 million rows. Which intervention addresses the bottleneck? Pre-aggregate
-before the shuffle. When the engine already combines counts locally,
-inspect the actual per-task shuffle input before changing the plan.
+```reportkit tipnote
+title: Check the slowest partition first
+content: If the slowest task still receives 60 million rows after you add workers, inspect actual shuffle input. For an exact count, pre-aggregate within each input partition and sum the partial counts after the shuffle.
+```
 
 For Spark, Flink, Beam, and similar engines, good performance often depends on:
 
@@ -548,17 +548,27 @@ The three-day scope starts at 13:00 UTC on 5 September and includes the
 day. Repair `[10:00, 11:00)` UTC on 7 September against the intended input
 snapshot and rebuild the bar from all trades in that hour.
 
-The original bar's open, high, low, and close are 100, 110, 100, and 110
-USDT per BTC. After repair they are 100, 100, 90, and 90. Both bars have
-3 BTC of volume and two trades.
+::: {#tbl:sec04-lookback-bar-results}
+Table: The same UTC hour before and after a price correction.
+
+| Measure | Original | Repaired |
+| --- | ---: | ---: |
+| Open (USDT per BTC) | 100 | 100 |
+| High (USDT per BTC) | 110 | 100 |
+| Low (USDT per BTC) | 100 | 90 |
+| Close (USDT per BTC) | 110 | 90 |
+| Volume (BTC) | 3 | 3 |
+| Trade count | 2 | 2 |
+:::
 
 With 15 minutes of grace, the bar is provisional at 10:30 and
 11:14:59.999999, then eligible at 11:15 and 11:16. A trade at exactly 11:00
 belongs to `[11:00, 12:00)`. Publication still depends on the quality gate.
 
-**Common wrong answer.** “Two rows in both runs prove the correction landed.”
-Compare the selected revision and price with the canonical row for the same
-key and snapshot. A count check passes even when the fact still has price 110.
+```reportkit redflag
+title: Equal counts can hide an old revision
+content: A count check passes even if the fact still has price 110. Compare the revision and price with the canonical row for the same key and input snapshot.
+```
 
 ## Transformation and Processing Checklist
 

@@ -190,7 +190,10 @@ Before launching a backfill, confirm:
 - the backfill will not overload source systems or shared compute;
 - the validation and publication steps are included.
 
-Run a small interval first. Then choose bounded parallelism rather than launching thousands of historical runs at once. Separate backfill outputs from current production outputs when the result needs review. If the logic changed, preserve the model or code version used so that historical numbers remain explainable.
+```reportkit tipnote
+title: Pilot the backfill on one interval
+content: Run a small interval first, then use bounded parallelism. Keep outputs separate when the result needs review and record the model or code version so historical numbers are explainable.
+```
 
 Backfills should not be treated as a special manual script that has different correctness rules. A reliable daily run and a reliable historical run are the same operation applied to different data intervals.
 

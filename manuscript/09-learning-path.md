@@ -47,8 +47,10 @@ once among current trades. The companion's model step materializes
 `fct_trades` from the canonical trade rows in place of a separate local
 `stg_trades` table.
 
-**Artifact.** Keep the successful transcript and two sentences explaining
-the change in row meaning from an attempt to a trade to a bar.
+```reportkit deliverablenote
+title: What to save from the first run
+content: Keep the successful transcript and two sentences explaining how the row meaning changes from a delivery attempt to a trade to a bar.
+```
 
 ## Milestone 3: Reliable Models {#sec09-replay}
 
@@ -240,11 +242,10 @@ Table: Sample order deliveries for 7 September.
 
 The routine job looks only at orders from 8 September. At production scale,
 one UTC order day holds one million deliveries at an average of 1 kB each.
-Use decimal units and a scan price of $0.80 per GB. The budget for this
-additional repair is $5. Assume partition pruning can confine the scan to
-one full order day. An alternative full refresh scans 30 days. Compare
-scan charges under the same replay rules and ignore other charges for
-this calculation.
+```reportkit assumption
+title: Cost inputs for the retail repair
+content: Use decimal units and a scan price of $0.80 per GB with a $5 repair budget. Assume pruning can confine replay to one order day. The full refresh scans 30 days. Compare scan charges under the same replay rules.
+```
 
 ::: practice
 Use the [five diagnostic questions](#sec01-five-questions) to describe

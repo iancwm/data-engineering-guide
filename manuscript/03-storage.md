@@ -225,12 +225,10 @@ Compare your decisions with the [worked solution](#sec03-storage-guarantees-solu
 
 ## Worked Solution: Storage Guarantees {#sec03-storage-guarantees-solution}
 
-The reader evidence is the committed snapshot ID and the files it names.
-The fresh query after the failure reads A. The fresh query after the retry
-reads A and B. The query pinned to S1 continues to read A. A listing of
-staged files cannot prove a commit. If a writer loses the commit response,
-inspect catalog history for its intended transaction before deciding whether
-to retry.
+```reportkit evidencenote
+title: The committed snapshot is the evidence
+content: After the failure a fresh query reads A. After the retry a fresh query reads A and B. A reader pinned to S1 keeps reading A. If the commit response goes missing, inspect the catalog for the intended transaction before retrying.
+```
 
 During the partition, refuse the isolated region's checkout read when it
 cannot establish the current version. Planning can use the earlier snapshot

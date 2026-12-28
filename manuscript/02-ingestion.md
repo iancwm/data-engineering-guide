@@ -52,7 +52,10 @@ Table: Ingestion requirements and proportionate processing models.
 | IoT telemetry or market ticks | Streaming | High-frequency events arrive continuously |
 :::
 
-The practical question is not "batch or streaming?" but "what freshness does the consumer actually need?" Lower latency usually increases operational complexity. Many business cases described as real-time are adequately served by five-minute or hourly ingestion.
+```reportkit decisionpoint
+title: Start with the freshness target
+content: Use the simplest schedule that meets the consumer's deadline. A five-minute batch may be enough for an intraday dashboard. Choose streaming when a decision genuinely needs lower latency.
+```
 
 ## Delivery Semantics {#sec02-delivery-semantics}
 
@@ -70,8 +73,12 @@ Table: Delivery semantics, risks, and typical uses.
 
 "Exactly once" needs careful interpretation. True exactly-once delivery across heterogeneous systems is rarely something to assume. In practice, reliable systems usually combine at-least-once delivery with idempotent writes, transactional commits, deterministic keys, and offset tracking. The goal is not magic; it is making retries safe.
 
-If the broker appends an envelope and its acknowledgement is lost, a retry
-can append the same envelope again. The broker assigns a distinct offset
+```reportkit redflag
+title: A timeout leaves the write outcome unknown
+content: If the broker appended the envelope before the acknowledgement was lost, a retry can append the same envelope again.
+```
+
+The broker assigns a distinct offset
 to each append in the local lab. Both deliveries remain visible in the raw
 landing. The curated write uses the trade key to produce one logical
 result. The [delivery and queue checkpoint](#sec02-checkpoint-delivery)

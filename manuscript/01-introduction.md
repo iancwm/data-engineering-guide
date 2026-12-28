@@ -21,8 +21,10 @@ The lifecycle figure traces data from sources through ingestion, storage, and tr
 
 ## Five Questions for Any Pipeline {#sec01-five-questions}
 
-Keep **grain, clock, key, contract, owner** together when you design an
-output or investigate one that looks wrong.
+```reportkit principle
+title: Five questions to ask before debugging
+content: Grain, clock, key, contract, owner. Name each one before you change the query or rerun the job.
+```
 
 1. **Grain.** What does one row represent?
 2. **Clock.** Which timestamp assigns the row to a window or makes it usable?

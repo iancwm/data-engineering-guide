@@ -52,11 +52,6 @@ Table: Ingestion requirements and proportionate processing models.
 | IoT telemetry or market ticks | Streaming | High-frequency events arrive continuously |
 :::
 
-```reportkit decisionpoint
-title: Start with the freshness target
-content: Use the simplest schedule that meets the consumer's deadline. A five-minute batch may be enough for an intraday dashboard. Choose streaming when a decision genuinely needs lower latency.
-```
-
 ## Delivery Semantics {#sec02-delivery-semantics}
 
 When data moves across systems, failures are normal. Delivery semantics describe what happens when a message, record, or file is sent but the sender does not know whether the receiver processed it successfully. The delivery-semantics table makes the main loss, duplication, and complexity trade-offs explicit.
@@ -73,11 +68,6 @@ Table: Delivery semantics, risks, and typical uses.
 
 "Exactly once" needs careful interpretation. True exactly-once delivery across heterogeneous systems is rarely something to assume. In practice, reliable systems usually combine at-least-once delivery with idempotent writes, transactional commits, deterministic keys, and offset tracking. The goal is not magic; it is making retries safe.
 
-```reportkit redflag
-title: A timeout leaves the write outcome unknown
-content: If the broker appended the envelope before the acknowledgement was lost, a retry can append the same envelope again.
-```
-
 The broker assigns a distinct offset
 to each append in the local lab. Both deliveries remain visible in the raw
 landing. The curated write uses the trade key to produce one logical
@@ -85,6 +75,16 @@ result. The [delivery and queue checkpoint](#sec02-checkpoint-delivery)
 compares this case with a failure before append.
 
 [[REPORTKIT-VISUAL:fig:sec02-delivery-retry-dedup]]
+
+```reportkit redflag
+title: Failure mode — A retry can append twice
+content: |
+  Symptom: One producer envelope appears at two broker offsets.
+
+  Cause: The broker appended the first attempt but its acknowledgement failed to reach the producer.
+
+  Detection: Compare envelope identities across attempts, then verify that the curated trade key resolves to one row.
+```
 
 ## Idempotency {#sec02-idempotency}
 
@@ -101,6 +101,16 @@ Common patterns include:
 - In lakehouse ingestion, use table formats that support transactions and merge operations.
 
 Idempotency should be designed deliberately. It is difficult to bolt on after a pipeline already produces duplicates.
+
+```reportkit assumption
+title: Practitioner's note — Let freshness set the cadence
+content: |
+  Field rule: Start with the simplest schedule that meets the consumer's deadline.
+
+  Trade-off: A five-minute batch may meet the target with less operational overhead than streaming.
+
+  Revisit when: Choose a shorter cadence when a real downstream decision needs it.
+```
 
 ## Backpressure and Flow Control {#sec02-backpressure}
 
@@ -195,6 +205,16 @@ pipeline does not establish that an interval is complete. An engine that
 already includes the grace in its watermark uses the equivalent adjusted
 boundary without adding the delay again. See the
 [worked finalization example](#sec04-window-finalization).
+
+```reportkit principle
+title: Key concept — A watermark guides finalization
+content: |
+  Definition: Here a watermark marks event-time progress before a separate lateness grace period.
+
+  Decision: The 10:00 UTC bar is eligible at 11:15, once progress reaches the hour end plus 15 minutes.
+
+  Takeaway: Use the progress boundary for eligibility and the quality gate for publication. Keep job completion time separate.
+```
 
 [[REPORTKIT-VISUAL:fig:sec02-event-time-watermark]]
 
@@ -451,6 +471,16 @@ Check the traces offline from the repository root.
 companion/.venv/bin/python companion/labs/delivery_recovery.py
 ```
 :::
+
+```reportkit decisionpoint
+title: Check yourself — Predict the effect of a redelivery
+content: |
+  Question: A retry sends an identical delivery of a trade with a positive quantity.
+
+  Predict: What happens to count and volume if both attempts enter the same aggregate?
+
+  Answer: Both increase. Deduplicate first on exchange, asset symbol, and source trade ID to preserve one logical trade.
+```
 
 ## Ingestion Design Checklist
 

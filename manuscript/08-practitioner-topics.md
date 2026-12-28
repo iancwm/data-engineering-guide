@@ -206,9 +206,14 @@ with the [worked solution](#sec08-stale-dashboard-solution).
 
 ## Worked Solution: Diagnose the Stale Dashboard {#sec08-stale-dashboard-solution}
 
-```reportkit tipnote
-title: Compare the table with the dashboard extract
-content: Find the newest finalized bar in both places before inspecting run logs.
+```reportkit decisionpoint
+title: Check yourself — Find the last fresh boundary
+content: |
+  Question: The extract shows a 10:00 bar and the published table shows a 14:00 bar for the same asset.
+
+  Predict: Which boundary should the on-call engineer inspect first?
+
+  Answer: Serving. The newer bar has reached the published table, so check the extract and its last successful refresh.
 ```
 
 **Inspect.** The on-call engineer compares `MAX(hour_start_utc)` for the
@@ -226,8 +231,13 @@ Until recovery, tell dashboard consumers that 10:00 is the last finalized
 bar and a newer publication is blocked.
 
 ```reportkit redflag
-title: An extract refresh cannot repair its source
-content: In incident B the extract already refreshed at 15:20. It still reads a published table that ends at 10:00. Confirm freshness at the published boundary before asking for another refresh.
+title: Failure mode — An extract refresh repeats stale data
+content: |
+  Symptom: A successful 15:20 refresh still displays 10:00 as the latest bar.
+
+  Cause: In incident B, 10:00 is also the latest bar in the published table. Its next input never arrived.
+
+  Detection: Compare the newest bar at both boundaries before refreshing again. Check source position against the consumer offset.
 ```
 
 ## Selecting Tools and Managing Trade-offs

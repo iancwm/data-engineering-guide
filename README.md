@@ -19,6 +19,7 @@ for the full engine/publication split this follows.
 manuscript/               12 Markdown chapters + order.txt (reading order)
 fragments/                 22 LaTeX diagram fragments, one per
                             [[REPORTKIT-VISUAL:fig:<slug>]] sentinel in the manuscript
+assets/                    shared skin for the five native ReportKit callout types
 publication.yaml           title, author, and other publication identity
 publication-guidelines.md  editorial spec for this specific guide
 companion/                 runnable examples, including optional finance labs

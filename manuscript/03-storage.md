@@ -202,6 +202,16 @@ The table format can make commits and snapshots atomic, but it does not infer
 that two rows with the same composite trade key are duplicates. The model still
 needs deterministic deduplication and quality checks.
 
+```reportkit principle
+title: Key concept — A snapshot names a committed file set
+content: |
+  Definition: A table snapshot records which files belong to a committed version.
+
+  Decision: Read the table through its metadata when the query needs a consistent view of that version.
+
+  Takeaway: A staged file can exist on storage while remaining invisible to table readers.
+```
+
 ## Checkpoint: Publish or Read a Snapshot? {#sec03-storage-guarantees}
 
 ::: practice
@@ -225,9 +235,14 @@ Compare your decisions with the [worked solution](#sec03-storage-guarantees-solu
 
 ## Worked Solution: Storage Guarantees {#sec03-storage-guarantees-solution}
 
-```reportkit evidencenote
-title: The committed snapshot is the evidence
-content: After the failure a fresh query reads A. After the retry a fresh query reads A and B. A reader pinned to S1 keeps reading A. If the commit response goes missing, inspect the catalog for the intended transaction before retrying.
+```reportkit researchproblem
+title: Illustrative example — A failed commit leaves S1 visible
+content: |
+  Given: The current snapshot S1 references file A. A writer stages file B and fails before committing.
+
+  Trace: A fresh table read after the failure resolves S1. After a successful retry, a fresh read resolves S2.
+
+  Result: The S2 reader sees A and B. The reader pinned to S1 still sees A. Use catalog history to settle an ambiguous commit response.
 ```
 
 During the partition, refuse the isolated region's checkout read when it
@@ -525,6 +540,16 @@ Hand in the three row sets and file-pruning observations with your
 explanation. These temporary lab files use a separate layout from the
 main companion.
 :::
+
+```reportkit decisionpoint
+title: Check yourself — Predict Hive file pruning
+content: |
+  Question: The fixture uses date and hour directory keys. A query filters only on receipt time.
+
+  Predict: Will the query plan use those directory keys to remove files?
+
+  Answer: The fixture shows no Hive file filter for receipt time alone. Look for explicit file filters in the plan.
+```
 
 ## Storage Design Checklist
 

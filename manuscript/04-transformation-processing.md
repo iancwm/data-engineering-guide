@@ -62,9 +62,14 @@ Compare per-task input rows, spill bytes, and duration to test that diagnosis.
 For an exact count, count per customer in each input partition first, then
 shuffle and sum those partial counts by customer.
 
-```reportkit tipnote
-title: Check the slowest partition first
-content: If the slowest task still receives 60 million rows after you add workers, inspect actual shuffle input. For an exact count, pre-aggregate within each input partition and sum the partial counts after the shuffle.
+```reportkit assumption
+title: Practitioner's note — Check for skew before adding workers
+content: |
+  Field rule: Compare shuffle input, spill, and duration for the largest task against its peers.
+
+  Trade-off: Adding workers spreads ordinary tasks. A single hot key can still send 60 million rows to one partition.
+
+  Revisit when: For an exact count over raw rows, aggregate per input partition first. Check whether the engine already combines the counts.
 ```
 
 For Spark, Flink, Beam, and similar engines, good performance often depends on:
@@ -495,6 +500,16 @@ This project teaches:
 - how quality tests catch transformation bugs before they reach dashboards;
 - how aggregation changes the meaning of one row.
 
+```reportkit researchproblem
+title: Illustrative example — A late trade can restate an hourly bar
+content: |
+  Given: A 10:58 UTC trade arrives at 11:20, after the 10:00 bar was published at the 11:15 grace boundary.
+
+  Trace: Use event time to target the 10:00 hour. A repair reads all its canonical trades and passes the quality gate.
+
+  Result: If the consumer contract keeps publication versions, publish a restatement as version 2 and retain version 1.
+```
+
 ## Transformation Output and Handoff
 
 At the end of this stage, the project should expose:
@@ -566,8 +581,13 @@ With 15 minutes of grace, the bar is provisional at 10:30 and
 belongs to `[11:00, 12:00)`. Publication still depends on the quality gate.
 
 ```reportkit redflag
-title: Equal counts can hide an old revision
-content: A count check passes even if the fact still has price 110. Compare the revision and price with the canonical row for the same key and input snapshot.
+title: Failure mode — Equal counts hide a stale price
+content: |
+  Symptom: The bar still has two trades, but its high is 110 after the correction to 90.
+
+  Cause: The fact retained the earlier revision of the same trade key.
+
+  Detection: Join on the trade key and compare the chosen revision and price against the same canonical snapshot.
 ```
 
 ## Transformation and Processing Checklist

@@ -102,9 +102,14 @@ Table: The data contract as a shared boundary between producer commitments and c
 | Consumer can depend on | A stable, testable shape and a defined change process | `change_policy` |
 :::
 
-```reportkit assumption
-title: The contract starts at trade grain
-content: The fixture has 49 accepted deliveries, including one redelivery. The curated contract applies to the 48 unique trades after revision selection. Compare both the key and the chosen revision before publication.
+```reportkit principle
+title: Key concept — The contract starts at trade grain
+content: |
+  Definition: A curated trade row represents one current valid revision of a logical trade key.
+
+  Decision: Check keys and chosen revisions at that boundary, after accounting for duplicate attempts.
+
+  Takeaway: The fixture has 49 accepted deliveries and 48 unique trades. Both counts can be right.
 ```
 
 Apply that difference in the [interval reconciliation checkpoint](#sec06-checkpoint-reconciliation).
@@ -272,6 +277,16 @@ satoshis. One BTC is 100,000,000 satoshis.
 Submit the three branch results and the rollout decision. Compare them with
 the Section 7 answer in `companion/exercises/README.md`.
 :::
+
+```reportkit decisionpoint
+title: Check yourself — Predict a unit change at serving
+content: |
+  Question: A publisher renames a BTC quantity field and stores the replacement values in satoshis.
+
+  Predict: What happens to a consumer that switches the field name but keeps its BTC label?
+
+  Answer: It displays a value 100 million times too large. Convert the units and verify the contract before the change ships.
+```
 
 ## Further Learning {#sec07-further-learning}
 

@@ -190,9 +190,14 @@ Before launching a backfill, confirm:
 - the backfill will not overload source systems or shared compute;
 - the validation and publication steps are included.
 
-```reportkit tipnote
-title: Pilot the backfill on one interval
-content: Run a small interval first, then use bounded parallelism. Keep outputs separate when the result needs review and record the model or code version so historical numbers are explainable.
+```reportkit assumption
+title: Practitioner's note — Pilot one interval before scaling
+content: |
+  Field rule: Replay a small interval and record the code version, scope, and input snapshot.
+
+  Trade-off: Parallelism speeds a large backfill but competes with regular jobs for source and compute capacity.
+
+  Revisit when: Keep the result staged for review when the repair could change figures already served to consumers.
 ```
 
 Backfills should not be treated as a special manual script that has different correctness rules. A reliable daily run and a reliable historical run are the same operation applied to different data intervals.
@@ -401,22 +406,27 @@ the on-call engineer should respond.
    interval unrepaired.
 :::
 
+```reportkit decisionpoint
+title: Check yourself — Duplicate keys should stop the gate
+content: |
+  Question: Input capture succeeds. Staging yields duplicate logical trade keys from a committed snapshot.
+
+  Predict: Does an automatic retry address this failure? Which output stays blocked?
+
+  Answer: The same input will fail again. Escalate the affected scope and keep the new hourly bars unpublished.
+```
+
 ## Orchestration Design Checklist
 
 Before implementing a workflow, define:
 
-- the workflow's purpose and owning team;
-- the data interval and timezone represented by each run;
-- the tasks, outputs, and explicit dependencies;
-- which dependencies are task, time, event, sensor, or asset conditions;
-- idempotency keys and the handling of partial output;
-- retryable versus deterministic failures;
-- task and sensor timeouts;
-- downstream behavior when an upstream task fails or is late;
-- concurrency, priority, pool, and source rate-limit controls;
-- backfill and reprocessing parameters;
-- validation and publication gates;
-- logs, run metadata, alert routing, and a repair runbook.
+- **Ownership.** Name the workflow's purpose, owning team, and alert route.
+- **Scope.** Set the run interval, timezone, and backfill parameters.
+- **Dependencies.** List tasks, outputs, and time, event, sensor, or asset gates.
+- **Failure policy.** Set retries, timeouts, and downstream behavior for late or failed tasks.
+- **Safe publication.** Record idempotency keys, partial-output handling, and validation gates.
+- **Capacity.** Set concurrency, priority, pools, and source rate limits.
+- **Recovery.** Specify run logs, replay metadata, and the repair runbook.
 
 ## Further Learning {#sec05-further-learning}
 

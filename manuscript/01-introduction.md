@@ -22,8 +22,13 @@ The lifecycle figure traces data from sources through ingestion, storage, and tr
 ## Five Questions for Any Pipeline {#sec01-five-questions}
 
 ```reportkit principle
-title: Five questions to ask before debugging
-content: Grain, clock, key, contract, owner. Name each one before you change the query or rerun the job.
+title: Key concept — Five questions guide a repair
+content: |
+  Definition: Grain, clock, key, contract, and owner describe the data and who can fix it.
+
+  Decision: Use them to pick the first comparison when a result looks wrong.
+
+  Takeaway: Write the affected interval and expected grain before rerunning a job.
 ```
 
 1. **Grain.** What does one row represent?
@@ -348,6 +353,16 @@ In the capstone, a trade fact represents one current trade identified by its
 exchange, symbol, and source trade ID. An hourly bar represents the trades
 for one exchange and symbol during one UTC hour. Its `trade_count` records
 how many trades the bar summarizes.
+
+```reportkit researchproblem
+title: Illustrative example — Three bars can contain 48 trades
+content: |
+  Given: The opening dashboard shows three bars over the same asset and UTC interval as 48 trade facts.
+
+  Trace: The fact table counts trade rows. The bar table groups those rows by UTC event hour.
+
+  Result: The bar row count is three. Sum the bar trade counts to answer how many trades occurred.
+```
 
 ## Checkpoint: Count Trades from Hourly Bars {#sec01-checkpoint-grain}
 

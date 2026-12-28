@@ -46,9 +46,14 @@ count and interval being compared. These checks validate the teaching data
 and its query; they do not establish that a real market source is complete or
 authoritative.
 
-```reportkit limitationnote
-title: A trade fixture cannot validate quote quality
-content: Stale or crossed quote checks need bid and ask records with event and availability times. The local fixtures teach trade and price checks. A feed with a sequence gap should mark the affected output incomplete until recovery supplies the missing state.
+```reportkit principle
+title: Key concept — A quality check needs the right grain
+content: |
+  Definition: A trade record describes an execution. A quote supplies a bid or ask and its timing.
+
+  Decision: Choose tests that match the data available. Crossed-quote checks need bid and ask observations.
+
+  Takeaway: A passing trade fixture establishes trade checks. Quote quality needs its own fixture and contract.
 ```
 
 The quality-loop figure shows this as a branch, not a straight pipeline. A contract sets the expectation and a test checks it; a passing test moves straight to publication. A failing test follows a separate, visually distinct exception path to an alert, and the alert forces an explicit decision to block, warn, or quarantine the affected data rather than a silent pass. That decision is what feeds back into the contract, so the next interval is checked against the same or a revised expectation instead of starting from nothing.
@@ -323,10 +328,14 @@ Received attempts balance because `100,225 + 15 = 100,240`. Subtract
 225 identical redeliveries from the accepted count to get 100,000 canonical
 keys. There are no superseded revisions in this case.
 
-```reportkit metric
-label: 60 trades
-value: Candidate shortfall
-content: The candidate accounts for 99,940 trades against 100,000 facts in the same scope. Hold publication until you can explain the difference.
+```reportkit researchproblem
+title: Illustrative example — A shortfall holds the hourly bar
+content: |
+  Given: Scope S17 has 100,000 fact rows. The candidate contains trade_count of 99,940.
+
+  Trace: For the same asset, UTC interval, and snapshot, subtract the candidate count from the fact count.
+
+  Result: The candidate is short by 60 trades. Hold publication and inspect the snapshot and filters.
 ```
 
 For BTCUSDT over `[10:00, 11:00)` UTC, check the candidate's input version
@@ -340,6 +349,16 @@ correct.” Join the fact with the canonical input on the composite trade key
 in `S17` and compare the selected revision and price, using null-safe
 equality if needed. A stale price can change the high, low, open, or close
 without changing the trade count.
+
+```reportkit redflag
+title: Failure mode — A passing uniqueness test can hide an empty result
+content: |
+  Symptom: The candidate is empty and no duplicate keys are reported.
+
+  Cause: A uniqueness test has no rows to compare after an incorrect filter or a failed load.
+
+  Detection: Compare expected canonical and candidate counts for the same asset, interval, and snapshot.
+```
 
 ## Quality and Reliability Checklist
 

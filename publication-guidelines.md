@@ -89,13 +89,13 @@ Use a consistent visual vocabulary:
 
 | Element | Role in the book | Suggested treatment |
 | --- | --- | --- |
-| Key concept | Definition or mental model | `key-concept` callout |
-| Design decision | Choice, constraint, or trade-off | `decision` callout or comparison table |
-| Failure mode | What breaks and why | `warning` callout |
-| Worked example | Concrete application of an idea | `example` callout |
-| Practice | Small action for the reader | `practice` callout |
-| Applied checkpoint | Inspect, predict, modify, or diagnose the shared capstone | `practice` or `checklist` callout, answer key in `companion/exercises/README.md` |
-| End-of-section check | Recall and design prompts | `checklist` callout |
+| Key concept | Definition and the decision it supports | Blue `principle` box |
+| Illustrative example | Concrete input, trace, and result | Teal `researchproblem` box |
+| Practitioner's note | Field rule and the conditions that change it | Amber `assumption` box |
+| Failure mode | Observable symptom, cause, and detection | Red `redflag` box |
+| Check yourself | Short prediction followed by feedback | Purple `decisionpoint` box |
+| Applied checkpoint | Inspect, predict, modify, or diagnose the shared capstone | `practice` div and a linked solution or companion answer key |
+| End-of-section check | Recall and design prompts | `checklist` div |
 
 Callouts should be short, have one purpose, and never contain another callout.
 They must still read sensibly if a renderer reduces them to a titled
@@ -488,23 +488,37 @@ than hard-coded numbers, so reordering remains safe.
 
 ### Callouts
 
-Use a fenced `reportkit` directive for a rendered semantic box. Give the
-reader an actionable heading and keep the body to one point.
+Use one of the five native ReportKit callout primitives above. Prefix the
+title with the printed type and give it a specific claim. Set `content: |`
+and separate fields with a blank line so each gets its own row. Keep one
+point per box and make the final field useful on its own.
 
 ````markdown
-```reportkit decisionpoint
-title: Start with the freshness target
-content: Use the simplest schedule that meets the consumer's deadline.
+```reportkit assumption
+title: Practitioner's note — Let freshness set the cadence
+content: |
+  Field rule: Start with the simplest schedule that meets the deadline.
+
+  Trade-off: A five-minute batch may meet the target with less overhead.
+
+  Revisit when: A downstream decision needs a shorter cadence.
 ```
 ````
 
-Choose `principle` for a reusable rule, `decisionpoint` for a trade-off,
-`redflag` for a mistake with consequences, `evidencenote` for what to verify,
-`tipnote` for a next action, `assumption` or `limitationnote` for a boundary,
-and `deliverablenote` for an output the reader should save. Use `metric`
-for a single number that drives a decision. Use a comparison table for a
-set of measurements. Keep fenced `practice` and `checklist` divs for
-multi-step material that needs ordinary Markdown lists, links, or code.
+| Type | Fields in reading order |
+| --- | --- |
+| Key concept | Definition, Decision, Takeaway |
+| Illustrative example | Given, Trace, Result |
+| Practitioner's note | Field rule, Trade-off, Revisit when |
+| Failure mode | Symptom, Cause, Detection |
+| Check yourself | Question, Predict, Answer |
+
+The first trusted diagram in each instructional chapter loads the shared
+palette in [textbook-callouts.tex](assets/textbook-callouts.tex) before the
+first box. Keep that order when moving material. The skin uses ReportKit's
+callout options for the coloured title bands, text labels, and badges.
+Keep fenced `practice` and `checklist` divs for multi-step material with
+links, lists, or code. Use comparison tables for sets of measurements.
 
 ### Code
 

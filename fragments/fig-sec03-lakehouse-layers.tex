@@ -1,15 +1,26 @@
+\ifdefined\GuideCalloutField\else\input{assets/textbook-callouts.tex}\fi
 \begin{diagram}[
-  type=architecture,
+  type=flow,
+  minspace={0.30\textheight},
   label={fig:sec03-lakehouse-layers},
-  caption={The lakehouse stack from physical files to consumers; a table format and catalog add transactional metadata around plain files rather than replacing them.},
+  caption={Staging Parquet file B leaves the current snapshot at S1. An atomic metadata commit publishes S2, so a fresh query can then read both A and B. A query already pinned to S1 keeps reading A.},
   source={Author's synthesis.},
-  description={Five stacked layers, top to bottom: Physical storage (Object Storage, Parquet or other file format); Table management (Table format, Catalog); Compute (Query or compute engine); Analytical surface (Warehouse, Lake, Lakehouse); Consumers (Consumers). The physical-storage layer is plain files; the table-management layer is the metadata that turns those files into a governed table.}
+  description={Two reader paths compare a failed publish with a successful retry. When the write fails before metadata commit, staged Parquet file B has no committed reference. The catalog still points to S1 and the query engine reads only file A. After a successful retry, the catalog points to S2 and new queries read files A and B. A query pinned to S1 before the commit still reads only file A.}
 ]
-\begin{reportarchitecture}
-  \layer{Physical storage}{Object Storage, Parquet or other file format}
-  \layer{Table management}{Table format, Catalog}
-  \layer{Compute}{Query or compute engine}
-  \layer{Analytical surface}{Warehouse, Lake, Lakehouse}
-  \layer{Consumers}{Consumers}
-\end{reportarchitecture}
+\tikzset{
+  rk node/.append style={font=\sffamily\fontsize{9.5}{11}\selectfont},
+  rk edge label/.append style={font=\sffamily\fontsize{8.5}{10}\selectfont,text=Ink}
+}
+\node[anchor=west,text=Ink,font=\sffamily\bfseries\fontsize{10}{12}\selectfont] at (-1.5,1.03) {Failed publish};
+\RKNode[text width=2.65cm]{staged}{0}{0}{Storage\\Parquet B staged}
+\RKNode[text width=2.65cm]{current}{5.1}{0}{Catalog\\S1 names A}
+\RKNode[text width=2.65cm]{oldread}{10.2}{0}{Query engine\\Reads A only}
+\RKEdge[commit fails]{handoff}{staged}{current}
+\RKEdge[pinned to S1]{flow}{current}{oldread}
+\node[anchor=west,text=Ink,font=\sffamily\bfseries\fontsize{10}{12}\selectfont] at (-1.5,-1.03) {Retry commits};
+\RKNode[text width=2.65cm]{ready}{0}{-2.06}{Storage\\Parquet A and B}
+\RKNode[text width=2.65cm]{next}{5.1}{-2.06}{Catalog\\S2 names A + B}
+\RKNode[text width=2.65cm]{newread}{10.2}{-2.06}{New query\\Reads A and B}
+\RKEdge[atomic commit]{handoff}{ready}{next}
+\RKEdge[pinned to S2]{flow}{next}{newread}
 \end{diagram}

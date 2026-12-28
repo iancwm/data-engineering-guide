@@ -53,6 +53,25 @@ A useful mental model is map and reduce:
 
 The expensive part of distributed processing is usually data movement. A shuffle occurs when data must be redistributed across machines, often because records with the same key need to meet in the same partition. Joins, group-bys, distinct operations, and some window functions can trigger shuffles.
 
+**Skew** occurs when some partitions get much more work than others. Suppose
+an engine shuffles raw rows by customer to count events, and one customer
+accounts for 60 million of the 100 million rows. A hash partitioner sends
+that customer's rows to one partition. Adding workers can shorten other tasks
+while this task still spills to disk and determines when the stage finishes.
+Compare per-task input rows, spill bytes, and duration to test that diagnosis.
+For an exact count, count per customer in each input partition first, then
+shuffle and sum those partial counts by customer.
+
+```reportkit assumption
+title: Practitioner's note — Check for skew before adding workers
+content: |
+  Field rule: Compare shuffle input, spill, and duration for the largest task against its peers.
+
+  Trade-off: Adding workers spreads ordinary tasks. A single hot key can still send 60 million rows to one partition.
+
+  Revisit when: For an exact count over raw rows, aggregate per input partition first. Check whether the engine already combines the counts.
+```
+
 For Spark, Flink, Beam, and similar engines, good performance often depends on:
 
 - filtering early;
@@ -104,7 +123,7 @@ Table: Processing latency terms and typical ranges.
 
 Lower latency usually increases complexity and cost. The right design meets the real business need, not the most impressive technical target.
 
-## Idempotent and Incremental Transformations
+## Idempotent and Incremental Transformations {#sec04-replay}
 
 Idempotency means that running the same transformation with the same input produces the same output. This matters because recurring jobs fail, retry, backfill, and rerun.
 
@@ -129,7 +148,7 @@ Safer patterns include:
 - delete and insert a bounded date range inside a transaction;
 - write to a new table version and atomically swap or commit it.
 
-Incremental processing avoids recomputing all history every run. A high-water mark tracks the furthest processed timestamp, identifier, offset, or table version. Strict watermarks can miss late-arriving records, so many pipelines reprocess a lookback window, such as the last three days, and combine it with idempotent merge or partition overwrite logic.
+Incremental processing avoids recomputing all history every run. A high-water mark tracks progress through a source by timestamp, identifier, offset, or table version. To admit some late arrivals without scanning all history, choose an event-time lookback from the run's recorded UTC interval. Freeze the input snapshot and bounds before writing. If the process deletes rows and then calculates the insert cutoff from the altered target, a retry can lose or duplicate data. Stage the full replacement and publish it atomically.
 
 For streaming transformations, the equivalent concepts are checkpoints, offsets, event time, watermarks, and state. A streaming aggregation may keep a time window open for late events before finalizing output.
 
@@ -148,7 +167,7 @@ Joins require careful attention to:
 
 If a join unexpectedly increases row counts, it may be multiplying records. Row count tests before and after joins are simple but powerful safeguards.
 
-## Grain
+## Grain {#sec04-grain}
 
 Grain is the meaning of one row in a dataset. It is the most important modeling decision in transformation.
 
@@ -241,22 +260,14 @@ then use the interval from the version visible at that time. A current Type 2
 table whose old interval was retroactively shortened cannot answer that
 question on validity dates alone.
 
-## Optional Finance Example: Point-in-Time Selection
+## Optional Finance Example: Point-in-Time Selection {#sec04-point-in-time}
 
-The optional finance route applies that rule to one synthetic fundamental
-observation for `EQ1`, with `period_end=2025-12-31`. Revision `F1` has value
-100 and `available_at=2026-01-06T14:00:00Z`; later revision `F2` corrects it
-to 95 at `2026-01-10T14:00:00Z`. Decision `D1` at
-`2026-01-07T21:05:00Z` can select only F1, while `D2` at
-`2026-01-13T21:05:00Z` can select F2. The decisions use the inclusive rule
-`available_at <= decision_at`; tied eligible revisions use the greatest
-`revision_id` in lexical order. Today's latest value alone would incorrectly
-replace D1's historical answer with F2.
-The lab's explicit session calendar uses `America/New_York`; both decisions
-occur five minutes after the corresponding 16:00 local close.
-
-The timeline separates the reporting period from the later availability of
-each revision and the two decision times.
+Which value could the decision maker have seen? F1 and F2 describe the same
+31 December 2025 fundamental observation for synthetic instrument `EQ1`.
+The January 7 decision can use F1 (100). The January 13 decision can use
+F2 (95). Applying today's latest revision to both decisions leaks F2
+into the earlier result. Both decisions occur five minutes after the local
+close on the fixture's `America/New_York` calendar.
 
 [[REPORTKIT-VISUAL:fig:sec04-pit-revision-timeline]]
 
@@ -303,29 +314,22 @@ ORDER BY d.decision_at, d.decision_id;
 ```
 :::
 
-The selection matches the lab's `RESULT_SQL`: for fundamentals it first
-limits rows to the decision's instrument, eligible reporting periods, and
-`available_at <= decision_at`, then orders by period, availability, and
-revision identifier. The full lab also requires reference versions to be
-available at the decision, then applies the appropriate business-valid
-interval rule to symbol mappings and membership and records selected
-revision IDs. D1's result is F1 = 100, symbol `AAA`, universe `EQ1, EQ2`;
-D2's is F2 = 95, symbol `AAB`, universe `EQ1`. The deliberately wrong
-current-value comparison assigns F2 = 95 to D1.
+Filter to `available_at <= decision_at` before choosing the latest eligible
+period and availability time. Break ties using the greatest lexical
+`revision_id`. The full lab also filters symbol and membership versions
+by availability before testing their business-valid intervals.
 
-For the same case, a feature window ends at or before its decision and may
-use only rows available by that time. A label window starts strictly after
-the decision and is kept for evaluation, never joined into the decision's
-features. It follows the next open synthetic session; the closed 2026-01-11
-date is not a label session. Raw closes remain unchanged. The split was
-available on 2026-01-08 and effective on 2026-01-09, so D1 cannot use its
-factor. For a D2 comparison stated in post-split share units, this example
-multiplies a pre-split raw close by 0.5. That is a stated split convention,
-not a total-return adjustment; dividends would require separate cash-flow
-and reinvestment assumptions. In the lab, D1's feature is raw close 100 on
-`S20260107` and its next-open label is 102 on `S20260108`; D2's feature is 55
-on `S20260113` and its next-open label is 56 on `S20260114`. D2's split
-comparison is the January 8 raw close, 102 × 0.5 = 51 post-split units.
+- **D1, January 7.** Select F1 = 100 for symbol `AAA` in universe `EQ1, EQ2`.
+  The feature is the January 7 raw close of 100. The January 8 close of 102
+  is a next-open-session label for evaluation only.
+- **D2, January 13.** Select F2 = 95 for symbol `AAB` in universe `EQ1`.
+  The feature is the January 13 close of 55. The January 14 close of 56
+  is the next-open-session label. The calendar skips closed sessions.
+
+The split became available January 8 and effective January 9. D2 can
+compare the January 8 close in post-split units using 102 × 0.5 = 51.
+D1 has no access to that adjustment, and the raw close remains 102 in
+storage. Total return would require separate cash-flow assumptions.
 
 ## Transformation Tooling Landscape
 
@@ -391,93 +395,80 @@ One possible local architecture:
 1. Use DuckDB as a local analytical engine.
 2. Use dbt with a DuckDB adapter to manage SQL models, dependencies, tests, and documentation.
 3. Read `curated_trades` from the local lakehouse, or its documented Parquet representation when a table format is not being used.
-4. Build staging models that cast types, rename fields, deduplicate trades, and preserve one row per trade.
+4. Build staging models that project the canonical trade fields and preserve one row per trade.
 5. Build dimension models such as `dim_asset`, `dim_exchange`, and a date or time dimension if useful.
 6. Build a transaction fact table, `fct_trades`, with one row per trade.
 7. Build an hourly aggregate fact, `fct_hourly_ohlcv`, with one row per asset, exchange, and UTC hour.
 8. Add tests for unique trade identifiers, positive prices and quantities, non-null timestamps, relationship integrity, and expected row counts.
 
-The staging layer should keep the same grain as the raw trade feed: one row per trade. The hourly table deliberately changes the grain by aggregating trades into hourly OHLCV records.
+The raw and accepted layers account for attempts, including redeliveries. `curated_trades` has already resolved those attempts to one current valid row per trade. Staging and facts keep that grain. The local companion uses `fct_trades` for the typed staging projection as well as the trade fact, so it need not materialize a second identical table.
 
-**Runnable with adaptation.** This model declares its grain, deduplicates the
-trade key deterministically, and bounds each incremental run to an explicit
-lookback window. The exact incremental macro varies by dbt adapter, but the
-boundary should remain explicit. The same logic is smoke-tested against a
-bounded fixture, translated from dbt Jinja to plain DuckDB SQL, in
-`companion/` at the root of this repository.
+**Runnable with adaptation.** Read the canonical keys in a frozen UTC scope.
+Supply `scope_start` and `scope_end` as DuckDB timestamp parameters derived
+from the run interval and lookback before any target mutation. The bounds
+stay fixed for staging, replacement, and verification.
 
 ::: {#lst:sec04-deduplicate-trades}
-Listing: Deduplicated trade staging model.
+Listing: Scoped trade staging projection.
 
 ```sql
 -- Grain: one row per (exchange_name, asset_symbol, source_trade_id).
-WITH ranked AS (
-    SELECT
-        *,
-        ROW_NUMBER() OVER (
-            PARTITION BY exchange_name, asset_symbol, source_trade_id
-            ORDER BY ingested_at DESC, event_timestamp DESC
-        ) AS row_rank
-    FROM {{ ref('curated_trades') }}
-    {% if is_incremental() %}
-    WHERE event_timestamp >= CURRENT_TIMESTAMP - INTERVAL '3 days'
-    {% endif %}
-)
 SELECT
     exchange_name,
     asset_symbol,
     source_trade_id,
+    revision,
+    event_id,
     event_timestamp,
     ingested_at,
     CAST(price AS DECIMAL(20, 8)) AS price,
     CAST(quantity AS DECIMAL(20, 8)) AS quantity
-FROM ranked
-WHERE row_rank = 1;
+FROM curated_trades
+WHERE event_timestamp >= $scope_start
+  AND event_timestamp < $scope_end;
 ```
 :::
 
-The destination must merge or replace the same lookback partitions
-idempotently. A three-day interval is an example policy, not a universal
-default.
+Check the staged keys against the input snapshot, then replace the same
+scope inside a transaction. Leave the surrounding history available. If a
+lookback cuts through an hour, build its bar from the whole hour in the
+candidate fact table. That includes new in-scope facts and retained
+out-of-scope facts. A correction beyond the routine lookback needs an
+explicit backfill. If a source supports revisions to event time, repair
+both the old and new hours. The local fixture allows price and quantity
+corrections and rejects a changed event timestamp for the same key.
 
-**Runnable with adaptation.** The statement below deduplicates the candidate
-window, aggregates it into hourly bars, and marks an hour final only after
-the allowed-lateness boundary clears; it demonstrates the late-data lookback
-and finalization guarantee this section teaches. Once the `:run_hour_utc` and
-`:watermark_utc` bind parameters are supplied with concrete UTC timestamps,
-the statement runs as shown against `stg_trades`. The same finalization
-policy generalizes to streaming engines, which express it with different
-syntax (state, watermarks, triggers) rather than a single batch SQL
-statement.
+## Finalizing Hourly Bars {#sec04-window-finalization}
+
+An hour covers `[start, end)` in UTC. This fixture supplies an event-time
+progress mark separately from the allowed-lateness grace. An hour becomes
+eligible to finalize when progress reaches `hour_end + grace`. For a
+10:00–11:00 hour and a 15-minute grace, progress at 10:30 or 11:14:59 leaves
+it provisional. At 11:15 it becomes eligible. A trade at 11:00 belongs to
+the next hour. In a streaming engine whose supplied watermark already
+includes this same grace, compare that watermark directly with the window
+end. The newest observed trade may be ahead of missing records elsewhere
+and is insufficient evidence of completeness. The final flag is eligibility
+under the time policy. Publication also requires the quality gate.
+
+**Runnable with adaptation.** Bind `scope_start` and `scope_end` to complete
+UTC hour boundaries, `progress_utc` to the explicit progress mark, and
+`grace_minutes` to the nonnegative grace. Supply `stg_trades` at canonical
+trade grain, or use the local `fct_trades` projection. The trade ID breaks
+equal event timestamps consistently within each exchange and asset.
 
 ::: {#lst:sec04-hourly-ohlcv}
-Listing: Hourly OHLCV with late-data lookback (continues across the page
-break below; the second box opens with a leading comma that continues the
-first box's `WITH` clause rather than starting a new statement).
+Listing: Hourly OHLCV with a window-end finalization rule.
 
 ```sql
 WITH candidate_hours AS (
     SELECT *
     FROM stg_trades
-    WHERE event_timestamp >= :run_hour_utc - INTERVAL '3 hours'
-      AND event_timestamp < :run_hour_utc + INTERVAL '1 hour'
-)
-```
-
-The `candidate_hours` window above is then aggregated into hourly bars and
-marked final only once the watermark clears the allowed-lateness boundary.
-This is one continuous `WITH ... , ... SELECT` statement, not two independent
-queries: the page break falls between two members of the same `WITH` clause.
-The box below continues that same clause -- notice it opens with a leading
-comma (`, bars AS (`), not a new `WITH` keyword -- so `candidate_hours` stays
-in scope for `bars` because both are defined inside one statement that only
-terminates at the final `SELECT ... FROM bars;`.
-
-```sql
-, bars AS (
+    WHERE event_timestamp >= $scope_start
+      AND event_timestamp < $scope_end
+), bars AS (
     SELECT
-        exchange_name,
-        asset_symbol,
+        exchange_name, asset_symbol,
         date_trunc('hour', event_timestamp) AS hour_start_utc,
         arg_min(price, (event_timestamp, source_trade_id)) AS open_price,
         max(price) AS high_price,
@@ -488,41 +479,17 @@ terminates at the final `SELECT ... FROM bars;`.
     FROM candidate_hours
     GROUP BY 1, 2, 3
 )
-SELECT *,
-       hour_start_utc < :watermark_utc - INTERVAL '15 minutes' AS is_final
+SELECT *, hour_start_utc + INTERVAL '1 hour'
+        + $grace_minutes * INTERVAL '1 minute'
+        <= $progress_utc AS is_final
 FROM bars;
 ```
 :::
 
-Example aggregation in DuckDB-style SQL:
-
-```sql
-SELECT
-    asset_symbol,
-    exchange_name,
-    date_trunc('hour', event_timestamp) AS hour_start_utc,
-    arg_min(price, event_timestamp) AS open_price,
-    max(price) AS high_price,
-    min(price) AS low_price,
-    arg_max(price, event_timestamp) AS close_price,
-    sum(quantity) AS total_quantity,
-    count(*) AS trade_count
-FROM stg_trades
-WHERE event_timestamp >= :start_timestamp_utc
-  AND event_timestamp < :end_timestamp_utc
-GROUP BY 1, 2, 3;
-```
-
-The interval uses an inclusive lower bound and exclusive upper bound, both in UTC. The exact SQL varies by engine. Some warehouses use different ordered aggregate functions for open and close prices. When multiple trades have the same event timestamp, use `source_trade_id` as a deterministic tie-breaker. The important point is conceptual: the model declares its grain, aggregates from a lower grain to a higher grain, and can be tested.
-
 `fct_hourly_ohlcv` remains a current analytical view rebuilt from the
-currently deduplicated trades. Its `is_final` value says that an hour has
-passed this pipeline's allowed-lateness boundary in that current build; it
-does not preserve the bar value or constituent revisions visible at an
-earlier decision. A historical replay must query versioned inputs using the
-decision's availability boundary and the bar definition then in force.
-Keeping `is_final` on today's table does not make that table a historical
-snapshot.
+currently canonical trades. A repair can revise an already finalized bar.
+A historical replay requires versioned inputs, the earlier availability
+boundary, and the bar definition in force at the decision time.
 
 This project teaches:
 
@@ -532,6 +499,16 @@ This project teaches:
 - how idempotent materializations make reruns safe;
 - how quality tests catch transformation bugs before they reach dashboards;
 - how aggregation changes the meaning of one row.
+
+```reportkit researchproblem
+title: Illustrative example — A late trade can restate an hourly bar
+content: |
+  Given: A 10:58 UTC trade arrives at 11:20, after the 10:00 bar was published at the 11:15 grace boundary.
+
+  Trace: Use event time to target the 10:00 hour. A repair reads all its canonical trades and passes the quality gate.
+
+  Result: If the consumer contract keeps publication versions, publish a restatement as version 2 and retain version 1.
+```
 
 ## Transformation Output and Handoff
 
@@ -554,22 +531,64 @@ directly, full-refreshing a growing history by default, and rewriting every
 partition when one late event arrives can all produce plausible but expensive
 or inflated results.
 
+## Checkpoint: Diagnose a Shortened Lookback {#sec04-checkpoint-lookback}
+
 ::: practice
-**Practice: diagnose a shortened lookback window.**
+Two trades on 7 September form the 10:00 UTC bar. The 10:10 trade has a price
+of 100 USDT per BTC and a quantity of 2 BTC. The 10:50 trade has a price of
+110 and a quantity of 1 BTC. Its new revision corrects the price to 90 and
+keeps the same key, timestamp, and quantity. Its validated revision enters
+`curated_trades` at 12:00 UTC on 8 September. The next run covers 13:00–14:00
+UTC that day. Compare a three-day routine lookback with a 30-minute lookback.
 
-The capstone's incremental staging job rebuilds `stg_trades` from
-`curated_trades` using a 3-day event-time lookback (the `WHERE
-event_timestamp >= CURRENT_TIMESTAMP - INTERVAL '3 days'` guard in
-`lst:sec04-deduplicate-trades`). A teammate shortens it to 30 minutes to cut
-compute cost. Two days later, a correction for a trade that first landed in
-`curated_trades` last week is redelivered with a later `ingested_at`.
+1. **Predict.** Which run selects the correction? Give the event-time bound
+   that excludes it from the shorter run and name the repair path.
+2. **Inspect.** Write both bars' open, high, low, close, total quantity, and
+   trade count. Check window eligibility for `[10:00, 11:00)` at 10:30,
+   11:14:59.999999, 11:15, and 11:16 UTC with a 15-minute grace. State
+   which interval owns a trade timestamped exactly 11:00.
+3. **Explain.** Name the check that catches a stale revision when counts balance.
 
-1. Will this correction ever reach `fct_trades`? Why or why not?
-2. Which values in `fct_hourly_ohlcv` end up wrong as a result, and would
-   they look obviously wrong or "plausible but wrong"?
-3. Name one quality check from this project's companion path (Section 6)
-   that would catch this, and one failure mode it would *not* catch.
+**Hint.** Use the original trade's event timestamp to test the lower bound.
+Record your expected bars before checking the [worked answer](#sec04-lookback-solution). To reproduce the
+lookback decision on the companion's different fixture, use the persistent
+replay and explicit repair in the [Reliable Models milestone](#sec09-replay).
 :::
+
+## Worked Solution: Repair the Older Hour {#sec04-lookback-solution}
+
+The three-day scope starts at 13:00 UTC on 5 September and includes the
+10:50 trade on 7 September. The 30-minute scope starts at 12:30 UTC on
+8 September and excludes it, even though its revision arrived by noon that
+day. Repair `[10:00, 11:00)` UTC on 7 September against the intended input
+snapshot and rebuild the bar from all trades in that hour.
+
+::: {#tbl:sec04-lookback-bar-results}
+Table: The same UTC hour before and after a price correction.
+
+| Measure | Original | Repaired |
+| --- | ---: | ---: |
+| Open (USDT per BTC) | 100 | 100 |
+| High (USDT per BTC) | 110 | 100 |
+| Low (USDT per BTC) | 100 | 90 |
+| Close (USDT per BTC) | 110 | 90 |
+| Volume (BTC) | 3 | 3 |
+| Trade count | 2 | 2 |
+:::
+
+With 15 minutes of grace, the bar is provisional at 10:30 and
+11:14:59.999999, then eligible at 11:15 and 11:16. A trade at exactly 11:00
+belongs to `[11:00, 12:00)`. Publication still depends on the quality gate.
+
+```reportkit redflag
+title: Failure mode — Equal counts hide a stale price
+content: |
+  Symptom: The bar still has two trades, but its high is 110 after the correction to 90.
+
+  Cause: The fact retained the earlier revision of the same trade key.
+
+  Detection: Join on the trade key and compare the chosen revision and price against the same canonical snapshot.
+```
 
 ## Transformation and Processing Checklist
 
@@ -593,9 +612,8 @@ Transformation is successful when the output is not only technically valid, but 
 
 ## Further Learning {#sec04-further-learning}
 
-- **[About incremental models](https://docs.getdbt.com/docs/build/incremental-models)**, dbt Labs official documentation (accessed 2026-09-18). Goes deeper on the `is_incremental()` pattern and lookback-window strategies used in `lst:sec04-deduplicate-trades`.
+- **[About incremental models](https://docs.getdbt.com/docs/build/incremental-models)**, dbt Labs official documentation (accessed 2026-09-18). Shows how a framework applies lookback and write strategies around the scoped staging query.
 - **[The `ref()` function](https://docs.getdbt.com/reference/dbt-jinja-functions/ref)**, dbt Labs official documentation (accessed 2026-09-18). Explains how `ref()` builds the model dependency DAG referenced throughout this section's dbt discussion.
 - **[Aggregate Functions](https://duckdb.org/docs/sql/functions/aggregates)**, DuckDB official documentation (accessed 2026-09-18). Documents `arg_min`/`arg_max` and the other ordered aggregates used to compute open and close prices in the hourly OHLCV listing.
-- **[FROM and JOIN clauses](https://duckdb.org/docs/stable/sql/query_syntax/from)**, DuckDB official documentation (accessed 2026-09-26). Documents `LATERAL` joins, the correlated selection form used in `lst:sec04-pit-selection`, and the separate predicate rules for `ASOF` joins.
+- DuckDB documents the `LATERAL` join used in the point-in-time listing and the separate predicate rules for `ASOF` joins. [FROM and JOIN clauses](https://duckdb.org/docs/stable/sql/query_syntax/from)
 - Ralph Kimball and Margy Ross, *The Data Warehouse Toolkit: The Definitive Guide to Dimensional Modeling*, 3rd edition (Wiley, 2013). The standard reference for star schemas, surrogate keys, and the slowly changing dimension types introduced in this section.
-- **[Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html)**, PostgreSQL official documentation (accessed 2026-09-18). A durable, standards-based introduction to the `ROW_NUMBER() OVER (PARTITION BY ...)` pattern this section's deduplication listing relies on.

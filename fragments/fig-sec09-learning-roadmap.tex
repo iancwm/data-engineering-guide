@@ -1,24 +1,22 @@
+\ifdefined\GuideCalloutField\else\input{assets/textbook-callouts.tex}\fi
 \begin{diagram}[
   type=flow,
-  width=\textwidth,
   label={fig:sec09-learning-roadmap},
-  caption={One possible learning order, not a required sequence: six required milestones build the capstone and its evidence, then at most one specialization track is an optional branch.},
+  caption={Six milestones build a working pipeline and its evidence. The dashed branch adds one optional specialization after the core project.},
   source={Author's synthesis.},
-  description={A left-to-right chain of six required milestones, each connected by a solid arrow: Foundation produces a written grain statement; Local pipeline produces a passing run\_all.py transcript; Reliable models produces a before/after row-count note; Operational control produces a failing-check transcript and diagnosis; Consumer contract produces a contract file for fct\_hourly\_ohlcv; Portfolio evidence produces a README, architecture diagram, test output, runbook entry, and design-decision record. A dashed, separately labeled edge distinct from the solid required chain branches from Portfolio evidence to a seventh, dashed-bordered node offering one optional specialization track, chosen from batch analytics, streaming, platform, reliability and quality, ML data, or finance and quant data; no single track is required and none is a prerequisite for the others.}
+  description={Start at Foundation in the top left. Follow solid arrows to Local pipeline and then Reliable models. An arrow points down to Operational control at the right of the second row. Continue left to Consumer contract and Portfolio evidence. A dashed downward arrow from Portfolio evidence leads to Optional specialization. The seven labeled boxes correspond to the order of the milestones in the text.}
 ]
-\begin{reportflow}[step spacing=3.05]
-  \step{found}{Foundation}
-  \step{localpipe}{Local pipeline}
-  \step{relmodels}{Reliable models}
-  \step{opcontrol}{Operational control}
-  \step{conscontract}{Consumer contract}
-  \step{evidence}{Portfolio evidence}
-  \flowedge{found}{localpipe}
-  \flowedge{localpipe}{relmodels}
-  \flowedge{relmodels}{opcontrol}
-  \flowedge{opcontrol}{conscontract}
-  \flowedge{conscontract}{evidence}
-  \stepat[draw=Muted,dashed]{specialize}{15.25}{-2.4}{Optional specialization (pick one)}
-  \RKEdge[optional branch]{optional}{evidence}{specialize}
-\end{reportflow}
+\RKNode[text width=3.15cm]{found}{0}{0}{1. Foundation}
+\RKNode[text width=3.15cm]{localpipe}{4.6}{0}{2. Local pipeline}
+\RKNode[text width=3.15cm]{relmodels}{9.2}{0}{3. Reliable models}
+\RKNode[text width=3.15cm]{opcontrol}{9.2}{-1.7}{4. Operational control}
+\RKNode[text width=3.15cm]{conscontract}{4.6}{-1.7}{5. Consumer contract}
+\RKNode[text width=3.15cm]{evidence}{0}{-1.7}{6. Portfolio evidence}
+\RKNode[text width=3.15cm,dashed]{specialize}{0}{-3.4}{7. Optional specialization}
+\RKEdge{flow}{found}{localpipe}
+\RKEdge{flow}{localpipe}{relmodels}
+\RKEdge{flow}{relmodels}{opcontrol}
+\RKEdge{flow}{opcontrol}{conscontract}
+\RKEdge{flow}{conscontract}{evidence}
+\RKEdge{optional}{evidence}{specialize}
 \end{diagram}

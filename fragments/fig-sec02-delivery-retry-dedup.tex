@@ -1,19 +1,22 @@
+\ifdefined\GuideCalloutField\else\input{assets/textbook-callouts.tex}\fi
 \begin{diagram}[
   type=timeline,
   label={fig:sec02-delivery-retry-dedup},
-  caption={A lost acknowledgement creates a duplicate opportunity: the sink commits once, the producer retries, and the deterministic trade key lets the idempotent sink keep one logical result.},
+  caption={The broker appends T-42 at offset 0, but the acknowledgement is lost. The retry appends the identical envelope at offset 1. Raw landing retains both attempts and curation keeps one trade key.},
   source={Author's synthesis.},
-  description={Three tracks show a producer sending event T-42, a sink committing it, and an acknowledgement being lost. The producer retries T-42, the sink detects the existing key, and the final result contains one logical event even though two delivery attempts occurred.}
+  description={The producer sends T-42, which the broker appends at offset 0. The acknowledgement is lost. The producer sends the same T-42 envelope again within its retry budget. The broker appends offset 1 and an acknowledgement reaches the producer. The two broker deliveries yield two raw attempts but only one current trade key after curation.}
 ]
-\begin{reporttimeline}[tracks={Producer,Sink,ACK path},span=12.0,track gap=1.7]
+\begin{reporttimeline}[tracks={Producer,Broker,ACK path},span=12.0,track gap=1.7]
   \event{Producer}{0.08}{send T-42}
-  \event{Sink}{0.27}{commit key}
-  \event{ACK path}{0.43}{ACK lost}
-  \event{Producer}{0.62}{retry T-42}
-  \event{Sink}{0.81}{dedup key}
-  \event[draw=LinkBlue,fill=white]{Sink}{0.95}{one result}
-  \skewarrow{Producer}{0.08}{Sink}{0.27}
-  \skewarrow{Sink}{0.27}{ACK path}{0.43}
-  \skewarrow{Producer}{0.62}{Sink}{0.81}
+  \event{Broker}{0.25}{offset 0}
+  \event{ACK path}{0.40}{ACK lost}
+  \event{Producer}{0.57}{retry T-42}
+  \event{Broker}{0.75}{offset 1}
+  \event[draw=LinkBlue,fill=white]{ACK path}{0.93}{ACK received}
+  \skewarrow{Producer}{0.08}{Broker}{0.25}
+  \skewarrow{Broker}{0.25}{ACK path}{0.40}
+  \skewarrow{ACK path}{0.40}{Producer}{0.57}
+  \skewarrow{Producer}{0.57}{Broker}{0.75}
+  \skewarrow{Broker}{0.75}{ACK path}{0.93}
 \end{reporttimeline}
 \end{diagram}

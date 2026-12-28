@@ -1,0 +1,44 @@
+% Skin for the guide's five native ReportKit callout environments.
+% ReportKit still supplies the box, title, spacing, and Markdown conversion.
+\definecolor{GuidePrinciple}{HTML}{2E4976}
+\definecolor{GuideResearch}{HTML}{0F6D65}
+\definecolor{GuideAssumption}{HTML}{984500}
+\definecolor{GuideRedFlag}{HTML}{AA231A}
+\definecolor{GuideDecision}{HTML}{6225BE}
+
+% Each directive supplies one paragraph per labeled field.
+\def\GuideCalloutField#1:{%
+  \textcolor{tcbcolframe}{\textbf{#1:}}\enspace\ignorespaces
+}
+
+\tcbset{
+  guide callout/.style 2 args={
+    unbreakable,
+    attach title,
+    colframe=Guide#1,
+    colback=Guide#1!8!white,
+    colbacktitle=Guide#1,
+    arc=3pt,auto outer arc,boxrule=.65pt,leftrule=.65pt,
+    top=5pt,bottom=5pt,toptitle=3pt,bottomtitle=3pt,
+    before title={%
+      \colorlet{#1}{white}%
+      \tikz[baseline=(badge.base)]\node[
+        circle,fill=white,text=Guide#1,inner sep=1.2pt,
+        minimum size=12pt,font=\sffamily\bfseries\scriptsize
+      ] (badge) {#2};\enspace
+    },
+    before upper={%
+      \small\setlength{\parskip}{2.5pt}\setlength{\parindent}{0pt}%
+      \everypar{\GuideCalloutField}%
+    },
+    after upper={\par\everypar{}},
+  },
+  guide callout Principle/.style={guide callout={Principle}{K}},
+  guide callout Research/.style={guide callout={Research}{E}},
+  guide callout Assumption/.style={guide callout={Assumption}{P}},
+  guide callout RedFlag/.style={guide callout={RedFlag}{F}},
+  guide callout Decision/.style={guide callout={Decision}{?}},
+}
+\renewcommand{\RKTokCalloutLeftRule}{0pt}
+\renewcommand{\RKTokCalloutTitleFont}{\fontsize{8.3}{10}\selectfont}
+\renewcommand{\RKTokCalloutKindOptions}[1]{guide callout #1}

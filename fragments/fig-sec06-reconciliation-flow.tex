@@ -1,24 +1,24 @@
 \begin{diagram}[
-  type=swimlane,
-  width=\textwidth,
+  type=flow,
   label={fig:sec06-reconciliation-flow},
-  caption={Reconciliation explains a closed UTC interval from source delivery through publication: accepted attempts, quarantined records, duplicate attempts, distinct trade keys, and finalized hourly counts remain separate evidence.},
+  minspace={0.27\textheight},
+  caption={Use the same UTC interval, input snapshot, and asset at every comparison. Match keys and revision values between canonical trades and facts. Compare the fact count with the sum of bar trade counts. A mismatch holds publication.},
   source={Author's synthesis.},
-  description={A reconciliation swimlane flows from source count to received raw attempts, then separates accepted, quarantined, and duplicate attempts. Accepted records become distinct trade keys in curated trades, whose count is compared with the trade fact and finalized hourly aggregate count. Any mismatch goes to an exception queue. Each comparison refers to the same closed event-time interval but states its own grain.}
+  description={Delivered attempts are counted as accepted or quarantined. Accepted deliveries resolve to a canonical trade key and revision after duplicate and superseded attempts are accounted for. The reconciliation gate checks the fact keys and revisions against the canonical input, and checks the fact count against the candidate bar trade counts. Only a matching candidate advances to the remaining publication checks. A mismatch blocks the candidate and calls for investigation.}
 ]
-\begin{reportswimlane}[lanes={Source,Raw accounting,Curated and models,Action},lane spacing=1.45,width=12.2]
-  \lanestep{source-count}{Source}{source delivery count}{1}
-  \lanestep{raw-count}{Raw accounting}{received raw attempts}{2}
-  \lanestep{accepted}{Raw accounting}{accepted and duplicate attempts}{3}
-  \lanestep{quarantine}{Action}{quarantine error code}{3}
-  \lanestep{trade-keys}{Curated and models}{distinct trade keys}{4}
-  \lanestep{hourly}{Curated and models}{finalized hourly count}{5}
-  \lanestep{exception}{Action}{exception queue}{5}
-  \laneflow{source-count}{raw-count}
-  \laneflow{raw-count}{accepted}
-  \handoff{accepted}{trade-keys}
-  \handoff{trade-keys}{hourly}
-  \laneflow{raw-count}{quarantine}
-  \laneflow{hourly}{exception}
-\end{reportswimlane}
+\tikzset{
+  rk node/.append style={font=\sffamily\fontsize{9}{10.8}\selectfont,text=Ink,draw=Ink},
+  rk edge label/.append style={font=\sffamily\fontsize{8.4}{10}\selectfont,text=Ink}
+}
+\RKNode[text width=2.5cm]{deliveries}{0}{0}{\textbf{Deliveries}\\Received attempts}
+\RKNode[text width=2.65cm]{account}{3.85}{0}{\textbf{Account}\\Accepted + quarantine}
+\RKNode[text width=2.65cm]{resolve}{7.9}{0}{\textbf{Resolve}\\Canonical keys and revisions}
+\RKNode[text width=3.1cm]{gate}{12.1}{0}{\textbf{Reconcile}\\Keys, revisions and bar trade counts}
+\RKNode[text width=3.1cm]{hold}{7.9}{-2.1}{\textbf{Hold publication}\\Inspect the mismatch}
+\RKNode[text width=3.1cm]{advance}{12.1}{-2.1}{\textbf{Advance}\\Other publish checks}
+\RKEdge{flow}{deliveries}{account}
+\RKEdge{flow}{account}{resolve}
+\RKEdge{flow}{resolve}{gate}
+\RKEdge[mismatch]{optional}{gate}{hold}
+\RKEdge[match]{flow}{gate}{advance}
 \end{diagram}

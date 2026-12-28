@@ -1,27 +1,23 @@
 \begin{diagram}[
   type=timeline,
+  minspace={0.32\textheight},
   label={fig:sec02-event-time-watermark},
-  caption={Event time and arrival time can disagree: the watermark advances a UTC hour while a late trade still arrives inside the allowed-lateness window and can revise the aggregate.},
+  caption={The trade belongs to the 10:00 UTC bar. It lands while that bar is provisional. The bar becomes eligible at 11:15 event-time progress, after the hour end and the separate 15-minute grace.},
   source={Author's synthesis.},
-  description={Three aligned tracks show a trade's event-time clock, its arrival-time clock, and a watermark. A trade for 02:14 arrives at 03:03 after the 02:00 to 03:00 window has mostly progressed, but before the allowed-lateness boundary closes it. The window is then finalized and later events go to reconciliation.}
+  description={Four schematic UTC tracks separate the 10:14 trade event, the 11:03 producer receipt, the 11:04 durable landing, and the 11:04 and 11:15 event-time progress marks. Event time assigns the trade to the interval from 10:00 inclusive to 11:00 exclusive. At progress 11:04 the bar is provisional. At 11:15 it is eligible to finalize. The equal 11:04 values on different tracks represent separate observations.}
 ]
-\begin{reporttimeline}[tracks={Event time,Arrival time,Watermark},span=12.0,track gap=1.65]
-  % ReportKit's \watermark label styling ("rk transition label") bakes in a
-  % TikZ `midway` key intended for edge labels attached to a path. `\watermark`
-  % places a standalone node (not a path-attached one), and `midway` on a
-  % standalone node silently discards the requested coordinate, collapsing
-  % every label onto the picture origin regardless of label-position/track/
-  % position. Locally clearing that style to drop `midway` (scoped to this
-  % reporttimeline's \begingroup/\endgroup, so it does not leak into other
-  % figures) restores the documented label-position behavior without
-  % modifying report-kit itself.
-  \tikzset{rk transition label/.style={font=\sffamily\fontsize{7.0}{8.2}\selectfont,text=Muted,fill=Surface,inner sep=1.5pt}}
-  \event{Event time}{0.12}{02:14 trade}
-  \event{Event time}{0.55}{03:02 trade}
-  \event{Arrival time}{0.60}{03:03 late}
-  \event{Arrival time}{0.88}{03:08 on time}
-  \watermark[label-position=below,label-width=26mm]{Watermark}{0.70}{02:59 watermark: the 02:14 trade is still inside allowed lateness}
-  \watermark[label-position=below,label-width=24mm]{Watermark}{0.95}{watermark passes 03:00 and closes the 02:00 window}
-  \skewarrow{Event time}{0.12}{Arrival time}{0.60}
+\tikzset{
+  rk track label/.append style={font=\sffamily\bfseries\fontsize{9.5}{11}\selectfont,text=Ink},
+  rk event mark/.append style={rectangle,rounded corners=2pt,font=\sffamily\fontsize{9.5}{11}\selectfont,inner sep=3pt}
+}
+\begin{reporttimeline}[tracks={Event time,Producer receipt,Durable landing,Event-time progress},span=10.0,track gap=1.25]
+  \node[anchor=south west,text=Ink,font=\sffamily\fontsize{9}{11}\selectfont] at (0,.63) {All times UTC. Positions are schematic.};
+  \event{Event time}{0.11}{10:00 opens}
+  \event{Event time}{0.37}{\textbf{10:14 trade}}
+  \event{Event time}{0.79}{11:00 ends}
+  \event{Producer receipt}{0.55}{\textbf{11:03} received}
+  \event{Durable landing}{0.69}{\textbf{11:04} file + manifest}
+  \event{Event-time progress}{0.56}{11:04 provisional}
+  \event{Event-time progress}{0.86}{\textbf{11:15 eligible}}
 \end{reporttimeline}
 \end{diagram}

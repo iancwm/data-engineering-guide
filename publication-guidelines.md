@@ -89,13 +89,13 @@ Use a consistent visual vocabulary:
 
 | Element | Role in the book | Suggested treatment |
 | --- | --- | --- |
-| Key concept | Definition or mental model | `key-concept` callout |
-| Design decision | Choice, constraint, or trade-off | `decision` callout or comparison table |
-| Failure mode | What breaks and why | `warning` callout |
-| Worked example | Concrete application of an idea | `example` callout |
-| Practice | Small action for the reader | `practice` callout |
-| Applied checkpoint | Inspect, predict, modify, or diagnose the shared capstone | `practice` or `checklist` callout, answer key in `companion/exercises/README.md` |
-| End-of-section check | Recall and design prompts | `checklist` callout |
+| Key concept | Definition and the decision it supports | Blue `principle` box |
+| Illustrative example | Concrete input, trace, and result | Teal `researchproblem` box |
+| Practitioner's note | Field rule and the conditions that change it | Amber `assumption` box |
+| Failure mode | Observable symptom, cause, and detection | Red `redflag` box |
+| Check yourself | Short prediction followed by feedback | Purple `decisionpoint` box |
+| Applied checkpoint | Inspect, predict, modify, or diagnose the shared capstone | `practice` div and a linked solution or companion answer key |
+| End-of-section check | Recall and design prompts | `checklist` div |
 
 Callouts should be short, have one purpose, and never contain another callout.
 They must still read sensibly if a renderer reduces them to a titled
@@ -443,6 +443,9 @@ fragment.
   a horizontal row.
 - Use high contrast, readable type, and line styles or symbols in addition to
   color.
+- Reserve accent color for the path, state, or boundary the reader is meant
+  to trace. Pair it with a label or shape. Put decisive times and the relevant
+  payload or guarantee on the diagram where the reader makes the comparison.
 - Ensure grayscale printing preserves flow, grouping, and status.
 - Do not place essential information only in a legend or tooltip.
 - Put a plain-language interpretation immediately after a complex figure.
@@ -485,22 +488,37 @@ than hard-coded numbers, so reordering remains safe.
 
 ### Callouts
 
-Use fenced divs with one of the approved classes:
+Use one of the five native ReportKit callout primitives above. Prefix the
+title with the printed type and give it a specific claim. Set `content: |`
+and separate fields with a blank line so each gets its own row. Keep one
+point per box and make the final field useful on its own.
 
-```markdown
-::: key-concept
-**Key concept.** An idempotent operation can be safely repeated.
-:::
+````markdown
+```reportkit assumption
+title: Practitioner's note — Let freshness set the cadence
+content: |
+  Field rule: Start with the simplest schedule that meets the deadline.
 
-::: decision
-**Design decision.** Choose batch when the business latency target permits it.
-:::
+  Trade-off: A five-minute batch may meet the target with less overhead.
+
+  Revisit when: A downstream decision needs a shorter cadence.
 ```
+````
 
-The publication skill should map these classes to named LaTeX environments,
-with a plain paragraph fallback for HTML or unfiltered Markdown. Avoid raw
-LaTeX inside the manuscript unless a feature cannot be represented by the
-approved Markdown subset.
+| Type | Fields in reading order |
+| --- | --- |
+| Key concept | Definition, Decision, Takeaway |
+| Illustrative example | Given, Trace, Result |
+| Practitioner's note | Field rule, Trade-off, Revisit when |
+| Failure mode | Symptom, Cause, Detection |
+| Check yourself | Question, Predict, Answer |
+
+The first trusted diagram in each instructional chapter loads the shared
+palette in [textbook-callouts.tex](assets/textbook-callouts.tex) before the
+first box. Keep that order when moving material. The skin uses ReportKit's
+callout options for the coloured title bands, text labels, and badges.
+Keep fenced `practice` and `checklist` divs for multi-step material with
+links, lists, or code. Use comparison tables for sets of measurements.
 
 ### Code
 

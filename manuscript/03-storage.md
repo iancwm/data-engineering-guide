@@ -67,21 +67,30 @@ WHERE event_date = :target_event_date;
 
 does not need every field in the trade record. A columnar engine can read only the `price` and `event_date` columns, skipping fields such as exchange, symbol, trade identifier, ingestion timestamp, and raw payload. The parameter represents a date in UTC; using a parameter keeps the example reproducible without tying it to the day on which the guide was written.
 
-## Distributed Storage, CAP, and PACELC
+## Distributed Storage, CAP, and PACELC {#sec03-distributed-storage}
 
 Distributed storage systems run across multiple machines. This gives scale and resilience, but it introduces unavoidable trade-offs.
 
-The CAP theorem says that during a network partition, a distributed system must choose between consistency and availability:
+Under a network partition, the CAP theorem rules out guaranteeing both
+linearizable operations and availability for every request to a non-failed
+replica:
 
-- consistency: reads return the latest committed write, or fail rather than return stale data;
-- availability: requests receive a non-error response, even if the response may not reflect the latest write;
-- partition tolerance: the system continues to behave predictably when messages between nodes are delayed or lost.
+- consistency here means linearizability, so operations behave as though each takes effect at one point between its invocation and its response, in an order consistent with real time;
+- availability requires each request at a non-failed replica to complete successfully;
+- a partition can prevent replicas from communicating long enough that they cannot coordinate a response.
 
-In practical distributed systems, partition tolerance is not optional. Networks fail. The real design question is how the system behaves when failure happens. Some systems favor consistency and may reject or delay operations rather than return stale data. Others favor availability and may accept temporary divergence, reconciling later.
+During a partition, an isolated replica can refuse a current-version read
+if it cannot establish that its view is current. Another endpoint can return
+a local snapshot and expose its age. Each endpoint makes a different promise
+about what a successful response means.
 
-PACELC extends the idea. If there is a partition, choose between availability and consistency. Else, during normal operation, choose between latency and consistency. This matters because even without obvious failures, stronger consistency can add coordination cost.
-
-For data engineering, CAP and PACELC are most useful as design vocabulary, not as labels to paste onto products. A cloud warehouse, a distributed cache, and an object store may all provide different consistency guarantees for different operations. The correct question is: what guarantee does this system provide for the specific read, write, commit, list, or query operation my pipeline depends on?
+PACELC asks about both operating conditions. Under a **P**artition, the
+trade-off is **A**vailability versus **C**onsistency. **E**lse, a system
+may trade **L**atency for **C**onsistency because coordinating for a current
+read can take an extra network round trip even when the network is healthy.
+Evaluate the individual read or write operation and its failure policy.
+A single product may expose several such policies. Apply both halves of
+the model in the [storage-guarantees checkpoint](#sec03-storage-guarantees).
 
 ## Storage Architecture: Warehouse, Lake, and Lakehouse
 
@@ -123,15 +132,34 @@ A lakehouse attempts to combine the flexibility and scale of a data lake with th
 
 Lakehouses are useful when teams need the same data foundation to support several workloads, including SQL analytics, data science, machine learning, streaming, and large-scale batch processing.
 
-The lakehouse layers figure separates physical files from table metadata, compute, analytical surfaces, and consumers so those responsibilities are not conflated.
-
-[[REPORTKIT-VISUAL:fig:sec03-lakehouse-layers]]
+The table format records which files form each snapshot. A catalog exposes
+the table's current snapshot to the query engine, which uses the snapshot
+to choose the files it reads. The consumer chooses a freshness policy for
+the result.
 
 ## Open Table Formats
 
 An open table format is a metadata layer that manages files in object storage as database-like tables. The best-known examples are Delta Lake, Apache Iceberg, and Apache Hudi.
 
-Raw Parquet files alone do not provide full table semantics. A query may read half-written data, miss newly added files, include files that should have been deleted, or struggle with schema changes. A table format tracks which files belong to a table at a point in time and provides a commit protocol for changes.
+An object store can contain a complete Parquet file that no table snapshot
+references. Suppose committed snapshot S1 names file A. A writer stages file B
+and its process stops before publishing the new metadata. A query of the
+table resolves S1 and reads A. A query that globs the storage prefix can pick
+up B as well, bypassing the table's commit boundary.
+
+[[REPORTKIT-VISUAL:fig:sec03-lakehouse-layers]]
+
+Use **ACID** to ask what the transaction boundary promises for this table:
+
+- **Atomicity** publishes the metadata change as a unit. When the commit aborts, S1 remains current.
+- **Consistency** preserves enforced rules across a commit. Verify which rules the engine enforces. The pipeline still owns its business-key and reconciliation checks.
+- **Isolation** defines what concurrent work can observe. With snapshot isolation, a reader already pinned to S1 keeps that view after a successful commit. A fresh reader resolving current metadata gets S2.
+- **Durability** keeps the committed snapshot and its referenced data recoverable under the storage system's stated failure model.
+
+ACID consistency concerns transaction invariants. CAP consistency concerns
+the order of operations as seen by clients across replicas. Snapshot
+isolation gives a reader a stable version. Use a current-version read
+contract when freshness relative to completed writes is also required.
 
 Open table formats commonly support:
 
@@ -174,9 +202,59 @@ The table format can make commits and snapshots atomic, but it does not infer
 that two rows with the same composite trade key are duplicates. The model still
 needs deterministic deduplication and quality checks.
 
-It is also important not to overstate idempotency. Delta, Iceberg, and Hudi provide transactional table commits, but they do not automatically know that two rows represent the same business event. Deduplication still requires stable keys, merge logic, constraints, or explicit data quality checks.
+```reportkit principle
+title: Key concept — A snapshot names a committed file set
+content: |
+  Definition: A table snapshot records which files belong to a committed version.
 
-## Revisions and Historical Reference Data
+  Decision: Read the table through its metadata when the query needs a consistent view of that version.
+
+  Takeaway: A staged file can exist on storage while remaining invisible to table readers.
+```
+
+## Checkpoint: Publish or Read a Snapshot? {#sec03-storage-guarantees}
+
+::: practice
+**Predict.** A writer stages B while a query reads snapshot S1, which names
+only A. The writer stops before the metadata commit. It retries successfully
+and publishes S2. Write the file set for a fresh query after the failure, a
+fresh query after the retry, and the query already pinned to S1. What evidence
+would establish whether a write with an ambiguous response actually committed?
+
+**Choose.** Two regions serve inventory. Checkout must see the current stock
+version. A planning dashboard can show an earlier snapshot with its version
+and age. A partition isolates a region from the authority that serves
+current reads after a remote update commits. Both endpoints receive requests
+in that isolated region. Choose what they should return. On a healthy network, coordinating
+a current read takes 45 ms, while a local snapshot read takes 8 ms. Which path
+would you use for each endpoint? State what each timing tells you about the
+guarantee.
+
+Compare your decisions with the [worked solution](#sec03-storage-guarantees-solution).
+:::
+
+## Worked Solution: Storage Guarantees {#sec03-storage-guarantees-solution}
+
+```reportkit researchproblem
+title: Illustrative example — A failed commit leaves S1 visible
+content: |
+  Given: The current snapshot S1 references file A. A writer stages file B and fails before committing.
+
+  Trace: A fresh table read after the failure resolves S1. After a successful retry, a fresh read resolves S2.
+
+  Result: The S2 reader sees A and B. The reader pinned to S1 still sees A. Use catalog history to settle an ambiguous commit response.
+```
+
+During the partition, refuse the isolated region's checkout read when it
+cannot establish the current version. Planning can use the earlier snapshot
+with its age exposed while it meets the dashboard's freshness policy. This
+is the CAP choice for the two read contracts. With the network healthy,
+budget the coordinated 45 ms path for checkout and choose the 8 ms local
+path for planning if its snapshot still meets policy. This is the added
+PACELC question. Inspect the read policy and version evidence to verify
+the guarantee. A fast response by itself establishes only latency.
+
+## Revisions and Historical Reference Data {#sec03-revision-history}
 
 A table snapshot can show which rows a storage system had committed, but it
 does not by itself say when an upstream source published each value or when a
@@ -230,48 +308,52 @@ Table: File formats and their engineering trade-offs.
 
 For analytical storage, Parquet is often the default choice because it is columnar, compressed, widely supported, and works well with Spark, DuckDB, Trino, Snowflake external tables, BigQuery external tables, and lakehouse formats.
 
-## Partitioning, Clustering, and File Layout
+## Partitioning, Clustering, and File Layout {#sec03-partition-pruning}
 
 A data lake or lakehouse can be slow and expensive if files are poorly organized. Physical layout matters.
 
 Partitioning divides a table into groups based on one or more columns, often represented as path prefixes such as:
 
 ```text
-s3://example-lake/trades/{event_date}/{event_hour}/...
+s3://example-lake/trades/event_date=2026-09-07/event_hour=02/...
 ```
 
 When a query filters by a partition column, the engine can use partition pruning to skip irrelevant partitions. Partitioning works best on low- to medium-cardinality columns that are frequently used in filters, such as date, region, environment, or source.
 
-The partition-pruning figure shows the intended physical-read decision: a predicate selects the matching event-time partition while unrelated partitions are skipped.
+With DuckDB's Hive layout, the physical directory keys in this example are
+`event_date` and `event_hour`. A predicate on the stored `event_timestamp`
+alone does not give DuckDB 1.1.3 a Hive file filter on those derived path
+keys. Use the matching path predicates to prune directories and retain
+the timestamp predicate to select the exact UTC interval.
 
 [[REPORTKIT-VISUAL:fig:sec03-partition-pruning]]
 
-**Runnable with adaptation.** This DuckDB query makes partition pruning
-concrete by filtering the same UTC event-time columns used to derive the
-`event_date` and `event_hour` path. The local glob can be replaced by an
-object-store URI when the relevant DuckDB extension and credentials are
-configured.
+**Runnable with adaptation.** The [partition-pruning checkpoint](#sec03-checkpoint-pruning)
+supplies a local three-file fixture and binds its Parquet glob to
+`$parquet_glob`. The fixture stores UTC as `TIMESTAMP` and uses half-open
+time bounds.
 
 ::: {#lst:sec03-parquet-partition-query}
 Listing: Partition-pruned Parquet query.
 
 ```sql
-SELECT
-    exchange_name,
-    asset_symbol,
-    source_trade_id,
-    event_timestamp,
-    price,
-    quantity
-FROM read_parquet('data/raw/trades/**/*.parquet', hive_partitioning = true)
-WHERE event_timestamp >= TIMESTAMP '2026-09-07 02:00:00+00'
-  AND event_timestamp < TIMESTAMP '2026-09-07 03:00:00+00';
+SELECT source_trade_id, event_timestamp, ingested_at
+FROM read_parquet($parquet_glob, hive_partitioning = true)
+WHERE event_date = DATE '2026-09-07' AND event_hour = '02'
+  AND event_timestamp >= TIMESTAMP '2026-09-07 02:00:00'
+  AND event_timestamp < TIMESTAMP '2026-09-07 03:00:00'
+ORDER BY source_trade_id;
 ```
 :::
 
-The predicate is useful only when it matches the layout and statistics the
-engine can inspect; partitioning is not a substitute for measuring the query
-plan.
+On this fixture, `EXPLAIN ANALYZE` reports
+`File Filters: (event_hour = '02')` and `Scanning Files: 1/3`.
+The plan needs only the hour filter to prune files because all three
+directories share the specified date. Hive pruning uses directory values
+to decide which files to scan. The engine can also inspect Parquet
+statistics for a file or row group and skip ranges whose recorded values
+cannot match a filter. When porting this query to another layout or engine,
+check the new plan to see which mechanism applies.
 
 Bad partitioning can hurt performance. Partitioning by a high-cardinality field such as user ID may create too many tiny partitions. Partitioning by a column that queries rarely filter on may add complexity without benefit.
 
@@ -358,13 +440,16 @@ There is rarely one perfect storage system. Most mature architectures use severa
 
 ## Capstone Continuation: Building a Local Lakehouse
 
-The crypto trade ingestion project from Section 2 can be extended into a storage project. The input is the append-only raw landing and manifest produced there, not a fresh read from the exchange. The goal is to organize those events into a local lakehouse that supports SQL queries, table metadata, and safe incremental writes while preserving the source trade key and the distinction between event time and ingestion time.
+The storage project consumes the append-only raw landing and manifest from
+ingestion. It preserves the trade key and both clocks while organizing the
+events for SQL queries and safe incremental writes.
 
 The capstone uses these storage conventions:
 
 - Raw files remain under `s3://crypto-lake/raw/trades/{event_date}/{event_hour}/...`, with partition values derived from the UTC `event_timestamp`.
 - Each event retains `event_timestamp` (when the trade happened) and `ingested_at` (when the producer received it). Neither is silently replaced by the other; file-write time belongs in the manifest rather than being substituted into the event record.
-- `curated_trades` is the normalized analytical table. Its logical key is `(exchange_name, asset_symbol, source_trade_id)`, and its grain is one row per unique source trade.
+- `accepted_trade_attempts` contains one validated row per accepted delivery attempt. A rejected attempt goes to quarantine with its payload reference and rejection reason.
+- `curated_trades` contains one current valid trade per `(exchange_name, asset_symbol, source_trade_id)`. Identical redeliveries collapse to one current row. Select the latest compatible source revision when explicit order is available and retain the selection evidence. Send conflicting payloads with no usable revision order to review.
 - A late event may update an older event-time partition. Curated writes must therefore support a bounded merge or partition replacement and must be safe to retry.
 - `price` is USDT per BTC and `quantity` is BTC for this single-symbol example. Currency conversion is outside the storage milestone.
 
@@ -373,7 +458,7 @@ One possible architecture:
 1. Object storage: run MinIO locally and create a bucket such as `crypto-lake`.
 2. Input: register or read the Section 2 raw files and manifest without overwriting the raw history.
 3. File format: keep the raw micro-batches as Parquet and write normalized records to `s3://crypto-lake/curated/trades/...`.
-4. Curated table: create `curated_trades` over the normalized files, using a Delta Lake or Iceberg table when transactional commits, merges, and snapshots are required.
+4. Curated table: validate the normalized files into `accepted_trade_attempts`, then use the logical key and source revision rule to write `curated_trades`. Use an engine or table format that can publish the refresh atomically.
 5. Catalog: use the table format's local catalog option, or a lightweight catalog suitable for local development, and record the table location and schema.
 6. Query engine: use DuckDB, Spark, or another engine that is known to read the chosen format and catalog. For the smallest local path, DuckDB can query the Parquet dataset directly before a table format is added.
 7. Maintenance: run compaction and cleanup jobs so micro-batch writes do not create an unmanageable number of small files.
@@ -415,33 +500,56 @@ At the end of this stage, the project should expose:
 
 - an immutable raw event history under the agreed event-time path;
 - a manifest that links raw files to ingestion batches and broker offsets, including UTC `landed_at` timestamps;
-- a queryable `curated_trades` table with one row per unique `(exchange_name, asset_symbol, source_trade_id)`;
+- queryable `accepted_trade_attempts` and quarantine results that reconcile to the received attempts;
+- a queryable `curated_trades` table with one current valid row per `(exchange_name, asset_symbol, source_trade_id)` and evidence for any revision selection;
 - documented UTC timestamp fields, partition columns, schema, table location, and retry or merge behavior.
 
-Section 4 consumes `curated_trades` as its input. It should not infer the trade key, reconstruct event time from a path, or mix raw and curated rows without saying so. Its staging model will preserve the one-row-per-trade grain, and its hourly model will deliberately change that grain.
-
-The capstone handoff is `raw_trades + manifest → curated_trades + catalog`.
-Storage owns durable files, table commits, metadata, and compaction; Section 4
-owns the meaning of derived models and their grain.
+The local companion yields 49 accepted attempts and 48 current rows in
+`curated_trades`. Transformation consumes the current rows and preserves
+the one-row-per-trade grain in the trade fact. The hourly model then changes
+the grain to one row per exchange, asset, and UTC event hour. This is the
+distinction used in the [trade-count checkpoint](#sec01-checkpoint-grain).
 
 **Common beginner mistakes.** Partitioning by a high-cardinality identifier,
 confusing Parquet with table transactions, and treating raw files as a governed
 curated model all create costs that later transformations cannot hide.
 
-## Checkpoint: Partition Pruning Under a Different Filter
+## Checkpoint: Predict the Rows and File Reads {#sec03-checkpoint-pruning}
 
 ::: practice
-**Practice.** `curated_trades` is partitioned by `event_date` and
-`event_hour`, both derived from `event_timestamp`. Take the query in Listing
-sec03-parquet-partition-query and rewrite its `WHERE` clause to filter on
-`ingested_at` instead of `event_timestamp`, keeping the same UTC bounds.
+**Practice.** The lab writes one Parquet file per event hour for 02:00,
+03:00, and 04:00 UTC on 7 September 2026. Trade 201 happens at 02:14 and
+arrives at 03:03. Trade 202 happens and arrives at 02:45. Trade 301
+happens at 03:02 and arrives at 03:08. Trade 401 happens and arrives
+in the 04:00 hour. Use the same UTC bounds `[02:00, 03:00)` throughout.
 
-1. Predict which partitions the engine can skip for the rewritten query.
-2. Explain why the answer differs from the original query.
-3. Name one situation, from the late-data material in Section 2, where
-   `event_timestamp` and `ingested_at` would place the same row in different
-   partitions.
+1. Predict which trade IDs each predicate returns: event time alone,
+   event time with the Hive date and hour keys, and receipt time alone.
+2. Predict which case can prune Hive files. Run the lab from the
+   repository root and cite the plan's `File Filters` and file count, or
+   their absence, for each case.
+3. Explain why trade 201 stays in the 02:00 directory and why its two
+   timestamps lead to different query results. Explain what file or
+   row-group statistics might skip even without a Hive file filter.
+
+```bash
+companion/.venv/bin/python companion/labs/partition_pruning.py --plans
+```
+
+Hand in the three row sets and file-pruning observations with your
+explanation. These temporary lab files use a separate layout from the
+main companion.
 :::
+
+```reportkit decisionpoint
+title: Check yourself — Predict Hive file pruning
+content: |
+  Question: The fixture uses date and hour directory keys. A query filters only on receipt time.
+
+  Predict: Will the query plan use those directory keys to remove files?
+
+  Answer: The fixture shows no Hive file filter for receipt time alone. Look for explicit file filters in the plan.
+```
 
 ## Storage Design Checklist
 
@@ -470,4 +578,4 @@ Good storage design makes later work easier. Poor storage design turns every tra
 - Apache Parquet documentation, ["Overview"](https://parquet.apache.org/docs/overview/), *Apache Parquet documentation*. Accessed 18 September 2026. The columnar-format reference behind the File Formats and row-versus-column discussion above.
 - Apache Iceberg documentation, ["Introduction"](https://iceberg.apache.org/docs/latest/), *Apache Iceberg documentation*. Accessed 18 September 2026. Covers the atomic commits, snapshot isolation, schema and partition evolution, and time travel listed under Open Table Formats.
 - Delta Lake documentation, ["Welcome to the Delta Lake Documentation"](https://docs.delta.io/latest/delta-intro.html), *Delta Lake documentation*. Accessed 18 September 2026. Describes the transaction log and ACID guarantees behind the alternative table-format choice named in the capstone architecture.
-- DuckDB documentation, ["Hive Partitioning"](https://duckdb.org/docs/current/data/partitioning/hive_partitioning.html), *DuckDB documentation*. Accessed 18 September 2026. Documents the `hive_partitioning` option and filter pushdown used in the partition-pruned query listing above.
+- DuckDB documentation, ["Hive Partitioning"](https://duckdb.org/docs/current/data/partitioning/hive_partitioning.html), *DuckDB documentation*. Accessed 18 September 2026. Documents the `hive_partitioning` option and filters on directory keys used in the [partition-pruning exercise](#sec03-checkpoint-pruning).

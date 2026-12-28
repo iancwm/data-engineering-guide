@@ -1,5 +1,10 @@
 # Section 1 - Introduction to Data Engineering
 
+A dashboard reports three BTCUSDT trades over a period that contained 48.
+The dashboard consumer flags the number. The on-call engineer sees a green
+run and on-time data. What evidence should they check next? The
+[trade-count checkpoint](#sec01-checkpoint-grain) returns to this incident.
+
 Data engineering is the discipline of making data usable at scale. It sits between raw data-producing systems and the people, models, and decisions that depend on that data: a data engineer designs the pipelines, platforms, and controls that turn messy, fast-changing data into reliable information.
 
 A simple way to understand the field is a supply chain: raw materials arrive from many suppliers, are checked, cleaned, stored, and delivered to customers. Data engineering does the same for data -- collecting it, validating it, storing it, transforming it, and serving it to downstream consumers.
@@ -10,11 +15,34 @@ The main ideas from the Databricks article ["What Is Data Engineering?"](https:/
 - Modern architectures often combine data-lake flexibility with warehouse-like management, sometimes called a lakehouse architecture.
 - Data engineering is related to, but distinct from, data analysis and data science: analysts and scientists use data, while engineers make it dependable and accessible.
 
-The core promise of data engineering is trust: if a dashboard shows revenue or a model predicts churn, someone must ensure the underlying data is complete, timely, correct, secure, and explainable -- the practical craft behind that assurance.
-
-The lifecycle figure is this guide's map. Sources, ingestion, storage, processing and transformation, orchestration, and serving form the sequential backbone, read top to bottom. The dashed band beside that chain marks quality and reliability, metadata and governance, observability, security, and cost: concerns that apply to every stage in the chain, not a step that runs only after orchestration.
+The lifecycle figure traces data from sources through ingestion, storage, and transformation to serving. Orchestration controls when work runs and when it retries or replays. Quality, governance, observability, security, and cost apply throughout. A mismatch found in serving can send an engineer back upstream to repair data or a definition.
 
 [[REPORTKIT-VISUAL:fig:sec01-lifecycle]]
+
+## Five Questions for Any Pipeline {#sec01-five-questions}
+
+```reportkit principle
+title: Key concept — Five questions guide a repair
+content: |
+  Definition: Grain, clock, key, contract, and owner describe the data and who can fix it.
+
+  Decision: Use them to pick the first comparison when a result looks wrong.
+
+  Takeaway: Write the affected interval and expected grain before rerunning a job.
+```
+
+1. **Grain.** What does one row represent?
+2. **Clock.** Which timestamp assigns the row to a window or makes it usable?
+3. **Key.** Which fields identify the same event, entity, or revision?
+4. **Contract.** What shape, units, and freshness can a consumer rely on?
+5. **Owner.** Who can confirm the evidence and repair the affected boundary?
+
+The producer records the event and its key. The on-call engineer identifies
+the affected window and traces the records. The dashboard consumer explains
+what the number should mean. For the opening incident, start with grain.
+Counting hourly bars answers how many rows the dashboard read. Summing each
+bar's trade count answers how many trades the bars represent. Match the asset
+and UTC interval before comparing either number with the trade facts.
 
 ## How to Use This Guide
 
@@ -43,13 +71,9 @@ The data engineering lifecycle is the path data follows from creation to use. Or
 2. Ingestion moves data from sources into a controlled platform.
 3. Storage keeps raw and processed data in durable systems.
 4. Processing and transformation convert raw data into usable structures.
-5. Orchestration runs jobs in the right order and at the right time.
-6. Data quality and reliability controls test whether data is trustworthy.
-7. Metadata, lineage, and governance explain, control, and document data.
-8. Serving layers make data available to analytics, machine learning, applications, and operations.
-9. Observability and operations keep the whole system running in production.
+5. Serving layers make data available to analytics, machine learning, applications, and operations.
 
-The lifecycle is not always linear: a machine learning system may send predictions back into the platform, a dashboard may reveal quality issues that require ingestion changes, and a new regulatory requirement may force changes to storage, access control, and retention. Data engineering is therefore less a one-way pipe and more an operating system for organizational data.
+Orchestration runs jobs in the right order and at the right time. Quality and reliability checks make data defects visible. Metadata, lineage, and governance explain and document data and control how it is used. Observability and operations keep the system running. For example, a dashboard reconciliation can reveal a source change that requires an ingestion repair and bounded replay.
 
 ## Lifecycle Overview: Terms, Decisions, and Tools
 
@@ -312,7 +336,7 @@ joining with tabular data. Modern platforms increasingly need all three, such
 as a support system joining account data, ticket events, and call
 transcripts.
 
-## Data Shape and Granularity
+## Data Shape and Granularity {#sec01-grain}
 
 Granularity describes what one record represents. In an orders table, one row might represent an order, an order line item, a shipment, a payment event, or a daily summary. Misunderstanding granularity is one of the most common causes of incorrect metrics.
 
@@ -325,27 +349,35 @@ Before building transformations, ask:
 - What timezone defines dates and reporting periods?
 - Which fields are source facts and which are derived?
 
-**Common beginner mistakes.** Treating a warehouse as an ingestion tool,
-choosing a vendor before writing latency and recovery requirements, confusing a
-Parquet file with a transactional table, and treating a successful job status
-as proof that the data is correct are all common ways to build a fragile
-pipeline. Name the responsibility boundary and the evidence needed at each
-stage before adding another product.
+In the capstone, a trade fact represents one current trade identified by its
+exchange, symbol, and source trade ID. An hourly bar represents the trades
+for one exchange and symbol during one UTC hour. Its `trade_count` records
+how many trades the bar summarizes.
 
-**Serving bridge.** The same trusted dataset can support different consumers.
-Analytics usually needs a documented, queryable mart; machine learning needs
-point-in-time training data and repeatable features; applications need a
-low-latency contract with explicit availability and freshness behavior.
-Finance and quantitative research add requirements such as timestamp
-provenance, correction history, market-calendar semantics, and reproducibility.
-The lifecycle stays the same, but the contract and operating controls become
-more demanding.
+```reportkit researchproblem
+title: Illustrative example — Three bars can contain 48 trades
+content: |
+  Given: The opening dashboard shows three bars over the same asset and UTC interval as 48 trade facts.
 
-You now have the map: the lifecycle stages, the vocabulary, and the mental
-models for reading any data system. If you ran the quick start at the front
-of this guide, you already have a `PASSED` line and 48 deduplicated trades in
-`companion/output/`; if not, this is a good place to go back and run it. The
-next eight sections reconstruct that same pipeline stage by stage rather than
-introduce a new one: Section 2 starts from the same 49 raw BTCUSDT events and
-explains why ingestion must catch the redelivered trade and the late,
-out-of-order arrivals before anything downstream can be trusted.
+  Trace: The fact table counts trade rows. The bar table groups those rows by UTC event hour.
+
+  Result: The bar row count is three. Sum the bar trade counts to answer how many trades occurred.
+```
+
+## Checkpoint: Count Trades from Hourly Bars {#sec01-checkpoint-grain}
+
+::: practice
+**Practice.** A trusted fact table contains 48 BTCUSDT trades in a UTC interval.
+Its hourly table contains three BTCUSDT bars for the same interval. A
+dashboard runs `COUNT(*)` on the bars and labels the result “Trades.”
+
+1. State what one row represents in each table. Explain the dashboard's result.
+2. Write the measure the dashboard should use on the hourly table. Give the
+   result you expect and the independent fact-table check you would run.
+3. Name the boundary where you would correct the metric if the bar counts
+   agree with the trade facts.
+
+Hand in the grain statements, the measure, and the owner of the fix. This
+reasoning exercise can be checked with the clean companion run and revisited
+in the [lookback checkpoint](#sec04-checkpoint-lookback).
+:::

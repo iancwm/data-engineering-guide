@@ -1,251 +1,227 @@
-"""DuckDB SQL: deduplicated trade model + hourly OHLCV + quality checks.
-
-Translates manuscript/04-transformation-processing.md's
-`lst:sec04-deduplicate-trades` (the `ROW_NUMBER() OVER (PARTITION BY
-exchange_name, asset_symbol, source_trade_id ORDER BY ingested_at DESC,
-event_timestamp DESC)` dedup) and `lst:sec04-hourly-ohlcv` (the late-data
-lookback window and hourly aggregation) from dbt Jinja to plain DuckDB SQL,
-so that manuscript listing's "Runnable with adaptation" claim is
-smoke-tested rather than aspirational. Only the two dbt-specific constructs
-are translated:
-
-- `{{ ref('curated_trades') }}` becomes the `curated_trades` table directly.
-- `{% if is_incremental() %} ... {% endif %}` becomes a plain SQL WHERE
-  clause, guarded in Python to run unconditionally when `fct_trades` does
-  not exist yet (first load) and applied only on a subsequent incremental
-  run.
-
-Everything else -- the exact column casts, the `ROW_NUMBER()` ordering, the
-`arg_min`/`arg_max` OHLC aggregation, the allowed-lateness `is_final` flag --
-is copied verbatim from the manuscript listings, so this script is
-demonstrably testing the guide's own SQL, not a different query that merely
-does something similar. `build_fct_hourly_ohlcv` below also mirrors
-`lst:sec04-hourly-ohlcv`'s two-box CTE *chain shape*: `candidate_hours`
-followed by a `, bars AS (...)` continuing the same `WITH` clause, exactly as
-the manuscript's two boxes now do across their page break. See that
-function's docstring for the parameter-to-value translation, and
-`test_manuscript_sql_alignment.py` in this directory for a fixture assertion
-that fails loudly if this shape and the manuscript listing's shape drift
-apart.
-
-Then runs the checks translated from `lst:sec06-dbt-tests` (unique trade
-key, non-null timestamps, positive price/quantity, `high_price >=
-low_price`, positive `trade_count`) as plain `SELECT COUNT(*)` queries that
-must each return 0.
-"""
+"""Apply one bounded refresh and validate the candidate publication in DuckDB."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
 import duckdb
 
-LOOKBACK_INTERVAL = "3 days"
-ALLOWED_LATENESS = "15 minutes"
+HOUR = timedelta(hours=1)
+TRADE_COLUMNS = """
+    exchange_name, asset_symbol, source_trade_id, revision, event_id,
+    event_timestamp, price, quantity
+"""
+FINALIZATION_CONDITION = """
+hour_start_utc + INTERVAL '1 hour' + $grace_minutes * INTERVAL '1 minute' <= $progress_utc
+""".strip()
+
+# The book's Hourly OHLCV listing reads the model at its logical staging
+# grain. The local implementation materializes that grain as fct_trades.
+HOURLY_SQL = f"""
+WITH candidate_hours AS (
+    SELECT *
+    FROM fct_trades
+    WHERE event_timestamp >= $scope_start AND event_timestamp < $scope_end
+), bars AS (
+    SELECT
+        exchange_name,
+        asset_symbol,
+        date_trunc('hour', event_timestamp) AS hour_start_utc,
+        arg_min(price, (event_timestamp, source_trade_id)) AS open_price,
+        max(price) AS high_price,
+        min(price) AS low_price,
+        arg_max(price, (event_timestamp, source_trade_id)) AS close_price,
+        sum(quantity) AS total_quantity,
+        count(*) AS trade_count
+    FROM candidate_hours
+    GROUP BY 1, 2, 3
+)
+SELECT *, {FINALIZATION_CONDITION} AS is_final
+FROM bars
+"""
 
 
-def _table_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
-    row = con.execute(
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
-        [name],
-    ).fetchone()
-    return bool(row and row[0] > 0)
+@dataclass(frozen=True)
+class RunScope:
+    start: datetime
+    end: datetime
+    lookback_minutes: int
+    progress: datetime
+    grace_minutes: int
+
+    def __post_init__(self) -> None:
+        for timestamp in (self.start, self.end, self.progress):
+            if timestamp.utcoffset() != timedelta(0):
+                raise ValueError("Run start, end, and progress must be explicit UTC timestamps")
+        if self.start >= self.end:
+            raise ValueError("Run start must precede run end")
+        if min(self.lookback_minutes, self.grace_minutes) < 0:
+            raise ValueError("Lookback and grace must be nonnegative")
+
+    @property
+    def lower_bound(self) -> datetime:
+        return self.start - timedelta(minutes=self.lookback_minutes)
+
+    @property
+    def bar_bounds(self) -> tuple[datetime, datetime]:
+        first_hour = self.lower_bound.replace(minute=0, second=0, microsecond=0)
+        last_hour = self.end.replace(minute=0, second=0, microsecond=0)
+        if self.end != last_hour:
+            last_hour += HOUR
+        return first_hour, last_hour
+
+    def hourly_parameters(self) -> dict:
+        first_hour, last_hour = self.bar_bounds
+        return {
+            "scope_start": first_hour,
+            "scope_end": last_hour,
+            "grace_minutes": self.grace_minutes,
+            "progress_utc": self.progress,
+        }
 
 
-def build_fct_trades(con: duckdb.DuckDBPyConnection) -> None:
-    """Deduplicated trade staging model (translates lst:sec04-deduplicate-trades)."""
-    incremental = _table_exists(con, "fct_trades")
-    lookback_where = (
-        f"""WHERE event_timestamp >= (
-            SELECT MAX(event_timestamp) FROM fct_trades
-        ) - INTERVAL '{LOOKBACK_INTERVAL}'"""
-        if incremental
-        else ""
-    )
-    dedup_query = f"""
-        -- Grain: one row per (exchange_name, asset_symbol, source_trade_id).
-        WITH ranked AS (
-            SELECT
-                *,
-                ROW_NUMBER() OVER (
-                    PARTITION BY exchange_name, asset_symbol, source_trade_id
-                    ORDER BY ingested_at DESC, event_timestamp DESC
-                ) AS row_rank
-            FROM curated_trades
-            {lookback_where}
-        )
-        SELECT
-            exchange_name,
-            asset_symbol,
-            source_trade_id,
-            event_timestamp,
-            ingested_at,
-            CAST(price AS DECIMAL(20, 8)) AS price,
-            CAST(quantity AS DECIMAL(20, 8)) AS quantity
-        FROM ranked
-        WHERE row_rank = 1
-    """
-    if incremental:
-        # "The destination must merge or replace the same lookback partitions
-        # idempotently" -- delete the rows the lookback query could have
-        # touched, then re-insert its (deduplicated) result.
-        con.execute(
-            f"""
-            DELETE FROM fct_trades
-            WHERE event_timestamp >= (
-                SELECT MAX(event_timestamp) FROM fct_trades
-            ) - INTERVAL '{LOOKBACK_INTERVAL}'
-            """
-        )
-        con.execute(f"INSERT INTO fct_trades {dedup_query}")
-        mode = "incremental (lookback merge)"
-    else:
-        con.execute(f"CREATE TABLE fct_trades AS {dedup_query}")
-        mode = "first load (unconditional)"
-    row_count = con.execute("SELECT COUNT(*) FROM fct_trades").fetchone()[0]
-    print(f"fct_trades: {row_count} rows ({mode})")
+def count(con: duckdb.DuckDBPyConnection, table: str) -> int:
+    return con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
 
 
-def build_fct_hourly_ohlcv(con: duckdb.DuckDBPyConnection) -> None:
-    """Hourly OHLCV with late-data lookback (translates lst:sec04-hourly-ohlcv).
-
-    Mirrors the corrected manuscript listing's two-box CTE chain shape
-    exactly -- `candidate_hours` then a `, bars AS (...)` that continues the
-    *same* `WITH` clause (leading comma, not a new `WITH`) -- so this
-    translation cannot silently diverge from the manuscript SQL's shape
-    without this comment (and `test_manuscript_sql_alignment.py`, which
-    checks both files) going stale.
-
-    Translated constructs (everything else -- the `arg_min`/`arg_max` OHLC
-    picks, `GROUP BY 1, 2, 3`, and the `is_final` boundary -- is copied
-    verbatim from the manuscript listing):
-
-    - `FROM stg_trades` becomes `FROM fct_trades`: this companion path's
-      already-materialized deduplicated trade table is the manuscript's
-      `stg_trades` staging grain (see the capstone handoff
-      `curated_trades -> stg_trades -> fct_trades -> fct_hourly_ohlcv`).
-    - `:run_hour_utc - INTERVAL '3 hours'` / `:run_hour_utc + INTERVAL
-      '1 hour'` (the per-run hour-plus-lookback window bind parameter) is
-      dropped from the WHERE bounds here: `run_all.py` builds the whole
-      bounded fixture in one pass rather than one incremental hourly run, so
-      `candidate_hours` below is that same filter's degenerate case with no
-      hour boundary applied -- every row currently in `fct_trades`. The
-      manuscript listing keeps the parameterized, single-hour form; this is
-      the "process every hour at once" case of the identical query shape.
-    - `:watermark_utc` becomes `(SELECT MAX(event_timestamp) FROM
-      fct_trades)`, i.e. "the latest event this run has seen" -- a concrete,
-      data-derived stand-in for "now" so the fixture needs no wall-clock
-      dependency.
-    """
-    con.execute(
+def scope_trade_diff(con: duckdb.DuckDBPyConnection, left: str, right: str) -> int:
+    """Compare logical keys and revision values in both directions, including duplicates."""
+    return con.execute(
         f"""
-        CREATE OR REPLACE TABLE fct_hourly_ohlcv AS
-        WITH candidate_hours AS (
-            SELECT * FROM fct_trades
+        WITH lhs AS (SELECT {TRADE_COLUMNS} FROM {left}),
+             rhs AS (SELECT {TRADE_COLUMNS} FROM {right})
+        SELECT count(*) FROM (
+            (SELECT * FROM lhs EXCEPT ALL SELECT * FROM rhs)
+            UNION ALL
+            (SELECT * FROM rhs EXCEPT ALL SELECT * FROM lhs)
         )
-        , bars AS (
-            SELECT
-                exchange_name,
-                asset_symbol,
-                date_trunc('hour', event_timestamp) AS hour_start_utc,
-                arg_min(price, (event_timestamp, source_trade_id)) AS open_price,
-                max(price) AS high_price,
-                min(price) AS low_price,
-                arg_max(price, (event_timestamp, source_trade_id)) AS close_price,
-                sum(quantity) AS total_quantity,
-                count(*) AS trade_count
-            FROM candidate_hours
-            GROUP BY 1, 2, 3
-        )
-        SELECT
-            *,
-            hour_start_utc < (
-                SELECT MAX(event_timestamp) FROM fct_trades
-            ) - INTERVAL '{ALLOWED_LATENESS}' AS is_final
-        FROM bars
         """
+    ).fetchone()[0]
+
+
+def refresh_models(
+    con: duckdb.DuckDBPyConnection,
+    scope: RunScope,
+    counts: dict,
+    *,
+    has_publication: bool,
+    inject_failure: str | None = None,
+) -> None:
+    """Refresh fact scope and affected bars, keeping prior output outside the run scope."""
+    parameters = [scope.lower_bound, scope.end]
+    con.execute(
+        """
+        CREATE TEMP TABLE expected_trades AS
+        SELECT * FROM incoming_curated WHERE event_timestamp >= ? AND event_timestamp < ?
+        """,
+        parameters,
     )
-    row_count = con.execute("SELECT COUNT(*) FROM fct_hourly_ohlcv").fetchone()[0]
-    print(f"fct_hourly_ohlcv: {row_count} hourly bars")
+    con.execute("CREATE TEMP TABLE candidate_trades AS SELECT * FROM expected_trades")
+    if inject_failure == "empty-candidate":
+        con.execute("DELETE FROM candidate_trades")
+
+    counts["scoped_canonical"] = count(con, "expected_trades")
+    counts["scoped_facts"] = count(con, "candidate_trades")
+    counts["scoped_revision_differences"] = scope_trade_diff(con, "expected_trades", "candidate_trades")
+    if counts["scoped_revision_differences"]:
+        raise ValueError("Candidate facts do not match the scoped canonical keys and revisions")
+
+    if has_publication:
+        con.execute("DELETE FROM fct_trades WHERE event_timestamp >= ? AND event_timestamp < ?", parameters)
+        con.execute("INSERT INTO fct_trades SELECT * FROM candidate_trades")
+    else:
+        con.execute("CREATE OR REPLACE TABLE fct_trades AS SELECT * FROM candidate_trades")
+
+    con.execute(
+        """
+        CREATE TEMP TABLE published_scope AS
+        SELECT * FROM fct_trades WHERE event_timestamp >= ? AND event_timestamp < ?
+        """,
+        parameters,
+    )
+    if scope_trade_diff(con, "expected_trades", "published_scope"):
+        raise ValueError("Refreshed facts do not match the scoped canonical keys and revisions")
+
+    con.execute("CREATE TEMP TABLE candidate_bars AS " + HOURLY_SQL, scope.hourly_parameters())
+    hour_bounds = list(scope.bar_bounds)
+    if has_publication:
+        con.execute(
+            "DELETE FROM fct_hourly_ohlcv WHERE hour_start_utc >= ? AND hour_start_utc < ?",
+            hour_bounds,
+        )
+        con.execute("INSERT INTO fct_hourly_ohlcv SELECT * FROM candidate_bars")
+    else:
+        con.execute("CREATE OR REPLACE TABLE fct_hourly_ohlcv AS SELECT * FROM candidate_bars")
+
+    # Even a narrow refresh advances the publication's time policy for older
+    # bars. Their measures still come from the last committed scoped refresh.
+    con.execute(
+        f"UPDATE fct_hourly_ohlcv SET is_final = {FINALIZATION_CONDITION}",
+        {"progress_utc": scope.progress, "grace_minutes": scope.grace_minutes},
+    )
+
+    expected_bar_facts = con.execute(
+        """
+        SELECT count(*) FROM fct_trades WHERE event_timestamp >= ? AND event_timestamp < ?
+        """,
+        hour_bounds,
+    ).fetchone()[0]
+    scoped_bar_trade_count = con.execute(
+        "SELECT coalesce(sum(trade_count), 0) FROM candidate_bars"
+    ).fetchone()[0]
+    counts["affected_hour_facts"] = expected_bar_facts
+    counts["affected_hour_trade_count"] = scoped_bar_trade_count
+    if expected_bar_facts != scoped_bar_trade_count:
+        raise ValueError("Affected hours do not reconcile to their complete fact membership")
+
+    bar_differences = con.execute(
+        """
+        WITH fact_counts AS (
+            SELECT exchange_name, asset_symbol,
+                date_trunc('hour', event_timestamp) AS hour_start_utc, count(*) AS trade_count
+            FROM fct_trades GROUP BY 1, 2, 3
+        ), mismatches AS (
+            (SELECT * FROM fact_counts EXCEPT ALL
+                SELECT exchange_name, asset_symbol, hour_start_utc, trade_count FROM fct_hourly_ohlcv)
+            UNION ALL
+            (SELECT exchange_name, asset_symbol, hour_start_utc, trade_count FROM fct_hourly_ohlcv
+                EXCEPT ALL SELECT * FROM fact_counts)
+        )
+        SELECT count(*) FROM mismatches
+        """
+    ).fetchone()[0]
+    if bar_differences:
+        raise ValueError("Published bar grain or counts do not reconcile to fact membership")
+
+    counts["facts"] = count(con, "fct_trades")
+    counts["bars"] = count(con, "fct_hourly_ohlcv")
+    counts["eligible_bars"] = con.execute(
+        "SELECT count(*) FROM fct_hourly_ohlcv WHERE is_final"
+    ).fetchone()[0]
 
 
-def run_checks(con: duckdb.DuckDBPyConnection) -> None:
-    """Translates lst:sec06-dbt-tests into plain SELECT COUNT(*) assertions."""
-    checks = [
-        (
-            "fct_trades: exchange_name not null",
-            "SELECT COUNT(*) FROM fct_trades WHERE exchange_name IS NULL",
-        ),
-        (
-            "fct_trades: asset_symbol not null",
-            "SELECT COUNT(*) FROM fct_trades WHERE asset_symbol IS NULL",
-        ),
-        (
-            "fct_trades: source_trade_id not null",
-            "SELECT COUNT(*) FROM fct_trades WHERE source_trade_id IS NULL",
-        ),
-        (
-            "fct_trades: event_timestamp not null",
-            "SELECT COUNT(*) FROM fct_trades WHERE event_timestamp IS NULL",
-        ),
-        (
-            "fct_trades: price not null and positive",
-            "SELECT COUNT(*) FROM fct_trades WHERE price IS NULL OR NOT (price > 0)",
-        ),
-        (
-            "fct_trades: quantity not null and positive",
-            "SELECT COUNT(*) FROM fct_trades WHERE quantity IS NULL OR NOT (quantity > 0)",
-        ),
-        (
-            "fct_trades: unique (exchange_name, asset_symbol, source_trade_id)",
-            """
-            SELECT COUNT(*) FROM (
-                SELECT exchange_name, asset_symbol, source_trade_id, COUNT(*) AS n
-                FROM fct_trades
-                GROUP BY 1, 2, 3
-                HAVING COUNT(*) > 1
-            )
-            """,
-        ),
-        (
-            "fct_hourly_ohlcv: hour_start_utc not null",
-            "SELECT COUNT(*) FROM fct_hourly_ohlcv WHERE hour_start_utc IS NULL",
-        ),
-        (
-            "fct_hourly_ohlcv: high_price not null and >= low_price",
-            """
-            SELECT COUNT(*) FROM fct_hourly_ohlcv
-            WHERE high_price IS NULL OR NOT (high_price >= low_price)
-            """,
-        ),
-        (
-            "fct_hourly_ohlcv: trade_count not null and positive",
-            """
-            SELECT COUNT(*) FROM fct_hourly_ohlcv
-            WHERE trade_count IS NULL OR NOT (trade_count > 0)
-            """,
-        ),
+def deferred_revisions(con: duckdb.DuckDBPyConnection) -> list[dict]:
+    """Identify canonical revisions outside the committed fact state for explicit repair."""
+    rows = con.execute(
+        """
+        SELECT c.exchange_name, c.asset_symbol, c.source_trade_id,
+            c.event_timestamp::VARCHAR, c.attempt_id, c.revision, f.revision
+        FROM incoming_curated c
+        LEFT JOIN fct_trades f USING (exchange_name, asset_symbol, source_trade_id)
+        WHERE c.event_id IS DISTINCT FROM f.event_id
+        ORDER BY c.exchange_name, c.asset_symbol, c.source_trade_id
+        """
+    ).fetchall()
+    return [
+        {
+            "exchange_name": exchange,
+            "asset_symbol": asset,
+            "source_trade_id": trade,
+            "event_timestamp": event_time,
+            "attempt_id": attempt,
+            "canonical_revision": canonical,
+            "published_revision": published,
+        }
+        for exchange, asset, trade, event_time, attempt, canonical, published in rows
     ]
-    failures = []
-    for name, query in checks:
-        violations = con.execute(query).fetchone()[0]
-        status = "ok" if violations == 0 else f"FAILED ({violations} violations)"
-        print(f"  check: {name} -> {status}")
-        if violations != 0:
-            failures.append(name)
-    if failures:
-        raise AssertionError(f"Quality checks failed: {', '.join(failures)}")
-
-
-def run(con: duckdb.DuckDBPyConnection) -> None:
-    build_fct_trades(con)
-    build_fct_hourly_ohlcv(con)
-    print("Running quality checks (translated from lst:sec06-dbt-tests):")
-    run_checks(con)
-
-
-if __name__ == "__main__":
-    from pathlib import Path
-
-    db_path = Path(__file__).resolve().parents[1] / "output" / "curated.duckdb"
-    connection = duckdb.connect(str(db_path))
-    run(connection)
-    connection.close()

@@ -1,128 +1,99 @@
-"""Fixture -> normalized raw envelope -> partitioned Parquet.
-
-Reads the bounded JSONL fixture (companion/fixtures/trades_sample.jsonl),
-assigns each row a monotonically-increasing synthetic `ingested_at` based on
-its position in the file (standing in for real arrival order, since a static
-fixture has no live clock), normalizes it into the capstone's raw event
-envelope shape (matching manuscript/02-ingestion.md's
-`lst:sec02-raw-event-envelope` field names: exchange_name, asset_symbol,
-source_trade_id, event_timestamp, ingested_at, price, quantity), derives an
-`event_date` partition column from `event_timestamp` in UTC, and writes the
-result as Hive-partitioned Parquet under `companion/output/raw/`.
-
-No credentials, network, or external services -- everything reads and
-writes local files via DuckDB's Python API.
-"""
+"""Capture an immutable local snapshot of delivery attempts and their payloads."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_PATH = REPO_ROOT / "companion" / "fixtures" / "trades_sample.jsonl"
-RAW_OUTPUT_DIR = REPO_ROOT / "companion" / "output" / "raw"
-
-# Synthetic arrival clock: each fixture row "arrives" 100ms after the previous
-# one, in file order. This is what makes the duplicate-redelivery and
-# late-arriving rows near the end of the fixture actually land last.
-ARRIVAL_EPOCH = datetime(2026, 9, 7, 2, 0, 0, tzinfo=timezone.utc)
-ARRIVAL_STEP = timedelta(milliseconds=100)
+COMPANION_ROOT = Path(__file__).resolve().parents[1]
+FIXTURE_PATH = COMPANION_ROOT / "fixtures" / "trades_sample.jsonl"
+CORRECTIONS_PATH = COMPANION_ROOT / "fixtures" / "trade_corrections.jsonl"
+OUTPUT_DIR = COMPANION_ROOT / "output"
 
 
-def load_fixture_rows() -> list[dict]:
+def _arrival_time(payload: str, fallback: datetime) -> datetime:
+    # The original fixture is in observed order and has no receipt timestamps.
+    try:
+        received_at = json.loads(payload)["received_at"]
+        value = datetime.fromisoformat(received_at)
+        if value.utcoffset() == timedelta(0):
+            return value
+    except (KeyError, TypeError, ValueError):
+        pass
+    return fallback
+
+
+def capture_snapshot(output_dir: Path, fixture_paths: tuple[Path, ...]) -> tuple[str, Path]:
+    """Keep attempt identities across snapshots by hashing each immutable source file."""
+    sources = [(path, path.read_bytes()) for path in fixture_paths]
+    digests = [hashlib.sha256(data).hexdigest() for _, data in sources]
+    snapshot = hashlib.sha256("".join(digests).encode("ascii")).hexdigest()
+    raw_root = output_dir / "raw"
+    raw_root.mkdir(exist_ok=True)
+    destination = raw_root / snapshot
+    parquet = destination / "attempts.parquet"
+    if destination.is_dir():
+        if not parquet.is_file() or not (destination / "manifest.jsonl").is_file():
+            raise ValueError(f"Incomplete raw snapshot {snapshot}")
+        return snapshot, parquet
+
+    arrivals = datetime(2026, 9, 7, 5, tzinfo=timezone.utc)
     rows = []
-    with FIXTURE_PATH.open() as f:
-        for line_number, line in enumerate(f):
-            line = line.strip()
-            if not line:
+    for (path, data), digest in zip(sources, digests):
+        for line_number, payload in enumerate(data.decode("utf-8").splitlines(), start=1):
+            if not payload.strip():
                 continue
-            raw = json.loads(line)
-            ingested_at = ARRIVAL_EPOCH + ARRIVAL_STEP * line_number
-            event_dt = datetime.strptime(
-                raw["event_timestamp"], "%Y-%m-%dT%H:%M:%S.%fZ"
-            ).replace(tzinfo=timezone.utc)
+            receipt = _arrival_time(payload, arrivals)
             rows.append(
-                {
-                    "event_id": (
-                        f"{raw['exchange_name']}:{raw['asset_symbol']}:"
-                        f"{raw['source_trade_id']}:{line_number}"
-                    ),
-                    "schema_version": 1,
-                    "exchange_name": raw["exchange_name"],
-                    "asset_symbol": raw["asset_symbol"],
-                    "source_trade_id": raw["source_trade_id"],
-                    "event_timestamp": event_dt.isoformat(),
-                    "ingested_at": ingested_at.isoformat(),
-                    "price": raw["price"],
-                    "quantity": raw["quantity"],
-                    "event_date": event_dt.date().isoformat(),
-                }
+                (
+                    f"{digest}:{line_number}",
+                    path.name,
+                    line_number,
+                    receipt,
+                    receipt + timedelta(milliseconds=10),
+                    payload,
+                )
             )
-    return rows
+            arrivals += timedelta(milliseconds=100)
 
-
-def write_partitioned_parquet(rows: list[dict]) -> None:
-    RAW_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect()
-    con.execute(
-        """
-        CREATE TABLE raw_events (
-            event_id VARCHAR,
-            schema_version INTEGER,
-            exchange_name VARCHAR,
-            asset_symbol VARCHAR,
-            source_trade_id BIGINT,
-            event_timestamp TIMESTAMP,
-            ingested_at TIMESTAMP,
-            price DECIMAL(20, 8),
-            quantity DECIMAL(20, 8),
-            event_date DATE
-        )
-        """
-    )
-    con.executemany(
-        """
-        INSERT INTO raw_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        [
-            (
-                r["event_id"],
-                r["schema_version"],
-                r["exchange_name"],
-                r["asset_symbol"],
-                r["source_trade_id"],
-                r["event_timestamp"],
-                r["ingested_at"],
-                r["price"],
-                r["quantity"],
-                r["event_date"],
+    with tempfile.TemporaryDirectory(dir=raw_root) as staged:
+        staged_snapshot = Path(staged) / snapshot
+        staged_snapshot.mkdir()
+        with duckdb.connect() as con:
+            con.execute("SET TimeZone = 'UTC'")
+            con.execute(
+                """
+                CREATE TABLE raw_trades (
+                    attempt_id VARCHAR PRIMARY KEY,
+                    fixture VARCHAR,
+                    line_number INTEGER,
+                    ingested_at TIMESTAMPTZ,
+                    landed_at TIMESTAMPTZ,
+                    payload VARCHAR
+                )
+                """
             )
-            for r in rows
-        ],
-    )
-    con.execute(
-        f"""
-        COPY raw_events TO '{RAW_OUTPUT_DIR.as_posix()}'
-        (FORMAT PARQUET, PARTITION_BY (event_date), OVERWRITE_OR_IGNORE)
-        """
-    )
-    counts = con.execute(
-        "SELECT event_date, COUNT(*) FROM raw_events GROUP BY 1 ORDER BY 1"
-    ).fetchall()
-    con.close()
-    print(f"Wrote {len(rows)} raw events to {RAW_OUTPUT_DIR}")
-    for event_date, count in counts:
-        print(f"  event_date={event_date}: {count} rows")
-
-
-def main() -> None:
-    rows = load_fixture_rows()
-    write_partitioned_parquet(rows)
-
-
-if __name__ == "__main__":
-    main()
+            if rows:
+                con.executemany("INSERT INTO raw_trades VALUES (?, ?, ?, ?, ?, ?)", rows)
+            con.table("raw_trades").write_parquet(str(staged_snapshot / parquet.name))
+        with (staged_snapshot / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
+            for attempt_id, fixture, line_number, receipt, landed, _ in rows:
+                manifest.write(
+                    json.dumps(
+                        {
+                            "attempt_id": attempt_id,
+                            "fixture": fixture,
+                            "line_number": line_number,
+                            "ingested_at": receipt.isoformat(),
+                            "landed_at": landed.isoformat(),
+                        }
+                    )
+                    + "\n"
+                )
+        staged_snapshot.rename(destination)
+    return snapshot, parquet

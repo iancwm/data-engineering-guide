@@ -69,7 +69,7 @@ Core governance questions include:
 - What changes require review?
 - What quality level is promised to consumers?
 
-## Data Contracts
+## Data Contracts {#sec07-data-contracts}
 
 A data contract is an agreement between data producers and data consumers. It defines expectations about schema, data types, semantics, freshness, ownership, compatibility, and quality.
 
@@ -90,22 +90,34 @@ A practical contract may include:
 
 Contracts should be version-controlled and tested where possible. The goal is not bureaucracy. The goal is to make producer-consumer expectations explicit before production data breaks.
 
-The table below summarizes that boundary: producers declare what they provide, the contract makes expectations testable, and consumers can depend on the agreed behavior. Each row's example points to the matching field in the versioned contract listing that follows.
+The table below summarizes that boundary. Each example refers to a field in the curated-trades contract.
 
 ::: {#tbl:sec07-data-contract-boundary}
 Table: The data contract as a shared boundary between producer commitments and consumer expectations.
 
-| Side | What it states | Example field in `lst:sec07-data-contract` |
+| Side | What it states | Example field |
 | --- | --- | --- |
 | Producer commits | Schema, grain, and ownership | `owner`, `grain`, `fields` |
-| Contract enforces | Freshness, quality, and compatibility rules | `freshness`, `quality`, `compatibility` |
+| Checks enforce | Freshness, quality, and compatibility rules | `freshness`, `quality`, `compatibility` |
 | Consumer can depend on | A stable, testable shape and a defined change process | `change_policy` |
 :::
 
-**Illustrative.** This versioned contract makes the producer's promise
-testable without tying the guide to one schema registry. It names the grain,
-units, freshness, classification, and compatibility rule that consumers need
-to plan around.
+```reportkit principle
+title: Key concept — The contract starts at trade grain
+content: |
+  Definition: A curated trade row represents one current valid revision of a logical trade key.
+
+  Decision: Check keys and chosen revisions at that boundary, after accounting for duplicate attempts.
+
+  Takeaway: The fixture has 49 accepted deliveries and 48 unique trades. Both counts can be right.
+```
+
+Apply that difference in the [interval reconciliation checkpoint](#sec06-checkpoint-reconciliation).
+
+**Illustrative.** The listing below is an editable policy example, available
+as `companion/contracts/curated_trades.yml` in this repository. The local
+companion tests the trade key and modeled values. The five-minute service
+target and change policy are examples for a deployed pipeline.
 
 ::: {#lst:sec07-data-contract}
 Listing: Versioned curated-trades data contract.
@@ -114,31 +126,33 @@ Listing: Versioned curated-trades data contract.
 name: curated_trades
 version: 1.0.0
 owner: market-data-platform
-grain: one row per (exchange_name, asset_symbol, source_trade_id)
+grain: one current valid trade per unique key
 freshness:
   target: 5 minutes
-  clock: latest_landed_at
+  from: durable landing time
+  to: time the curated revision becomes queryable
 classification: internal
 compatibility: backward-compatible additions only
 quality:
-  required_fields: [exchange_name, asset_symbol, source_trade_id, event_timestamp]
   unique_key: [exchange_name, asset_symbol, source_trade_id]
   rules:
-    - price > 0
-    - quantity > 0
+    - key fields and event_timestamp are required
+    - price and quantity are required and positive
 fields:
-  event_timestamp: {type: timestamp, timezone: UTC, meaning: exchange trade time}
-  ingested_at: {type: timestamp, timezone: UTC, meaning: producer receipt time}
+  event_timestamp: {type: timestamp, timezone: UTC}
   price: {type: decimal, unit: USDT per BTC}
   quantity: {type: decimal, unit: BTC}
 change_policy:
-  breaking_change: version the contract and provide a migration window
-  owner_notice: required before deployment
+  breaking_change: require a new major version
+  migration_window: keep the previous contract usable
+  owner_notice: notify affected owners before deployment
 ```
 :::
 
-The contract does not replace quality checks. It gives those checks, the
-producer, and the consumer a shared place to state what should be true.
+The contract gives the producer, consumer, and quality checks a shared
+definition. Identical redeliveries collapse to one trade. The synthetic
+fixture selects the latest valid source revision by explicit revision
+order. Conflicting payloads that cannot be ordered safely require review.
 
 An optional research input has a different contract from `curated_trades`.
 The following compact example makes its clocks and correction rule explicit;
@@ -152,21 +166,20 @@ Table: Point-in-time research input contract fields.
 | --- | --- |
 | `owner` | Research-data engineering owns schema, clock definitions, and correction handling. |
 | `grain` | One immutable input row per `record_id`; a `kind`-specific logical key identifies the observation or reference-data object. |
-| `event_at` | Source event time for a price or feed record. |
-| `received_at` | Time this pipeline durably received the source record. |
-| Clock source | `event_at` comes from the source record; `received_at` comes from the UTC ingestion gateway; `available_at` is the UTC commit time when the validated revision becomes queryable. |
-| `available_at` | First time the validated revision is exposed to research queries; the query uses `available_at <= decision_at`. |
-| `effective_from` / `effective_to` | Business-valid interval for a mapping or membership row, as visible in that revision. |
-| `period_end` | Fundamental observation period; it is not its publication or availability time. |
+| Event time | `event_at` comes from the source price or feed record. |
+| Receipt | `received_at` is the UTC ingestion gateway's durable receipt time. |
+| Availability | `available_at` is the UTC commit time when the validated revision becomes queryable. The query uses `available_at <= decision_at`. |
+| Effective interval | For a mapping or membership row, include `effective_from` and exclude `effective_to`. Apply the interval as visible in the selected revision. |
+| Period | `period_end` describes the fundamental observation period. Publication and availability have their own timestamps. |
 | Availability target | Validate and expose a received record within 10 minutes of `received_at`; report misses against this target. |
 | Correction policy | Append a new `revision_id`; retain prior versions and their availability times for replay. |
 :::
 
-This contract example describes a small educational pipeline. A production
-contract would also name the actual source and clock evidence, retention and
-access controls, failure ownership, and the recovery policy appropriate to
-that source. A freshness target alone does not prove public release time or
-historical completeness.
+The [point-in-time selection example](#sec04-point-in-time) applies these
+clock rules, and the [optional specialization](#sec09-specialization)
+tests what breaks when the latest revision is used for an earlier decision.
+For production, also document the origin and precision of the clocks,
+retention, access, and recovery ownership.
 
 ## Access, Classification, and Retention
 
@@ -201,7 +214,7 @@ Table: Governance and metadata tooling categories.
 | Glossary and metric layers | Standardize business meaning | semantic layers, BI metric stores, catalog glossaries |
 :::
 
-## Serving Data for Analytics, Machine Learning, and Applications
+## Serving Data for Analytics, Machine Learning, and Applications {#sec07-serving-contract}
 
 Serving is the final stage where data becomes available to consumers. Different consumers need different serving patterns.
 
@@ -230,35 +243,50 @@ Some data products serve applications directly. Examples include recommendation 
 
 Application serving usually requires lower latency and stronger availability than analytical serving. Data may need to be pushed into caches, search indexes, key-value stores, or APIs designed for operational reads.
 
-The capstone's serving contract is `fct_hourly_ohlcv`: a dashboard can accept
-finalized hourly bars with a documented freshness indicator, a model may need
-point-in-time slices and correction history, and an application API may need a
-separate low-latency projection. These are different consumer contracts over
-the same governed lineage, not reasons to erase the underlying grain or time
-semantics.
+The capstone serves `fct_hourly_ohlcv` at one bar per exchange, asset, and
+UTC event hour `[hour_start, hour_end)`. A dashboard can use published
+finalized bars and show the latest final hour and its refresh time. A model
+may need historical revisions and a point-in-time slice, and an application
+API may need a separate low-latency projection. The
+[stale-dashboard checkpoint](#sec08-stale-dashboard) compares the delivered
+view with the latest publishable data.
 
 **Common beginner mistakes.** Cataloguing tables without an accountable owner,
 treating a schema as if it defines business meaning, granting raw-layer access
 by default, and changing a contract without a compatibility window all shift
 risk to downstream consumers without making it visible.
 
+## Checkpoint: Is This Change Backward-Compatible? {#sec07-schema-compatibility}
+
 ::: practice
-**Practice: is this schema change backward-compatible?**
+**Design exercise.** An hourly volume model sums `curated_trades.quantity`
+and serves the result as BTC. For one hour, its trades total 2 BTC. The
+producer proposes replacing `quantity` with `base_quantity` expressed in
+satoshis. One BTC is 100,000,000 satoshis.
 
-The `curated_trades` contract (`lst:sec07-data-contract`) declares
-`compatibility: backward-compatible additions only`. A producer proposes two
-simultaneous changes: renaming `quantity` to `base_quantity`, and changing its
-unit from BTC to satoshis. A downstream dashboard built on `fct_hourly_ohlcv`
-sums that column into an hourly traded-volume tile.
+1. Under the [curated-trades contract](#sec07-data-contracts), can the new
+   schema replace the current one? Explain which promises change.
+2. Predict the result for three consumers: the unchanged
+   `SUM(quantity)`, a rename-only `SUM(base_quantity)` still labeled BTC,
+   and a unit-aware sum that converts satoshis back to BTC. Include the error
+   or value shown for each branch.
+3. Write the version decision, the migration-window plan, and who must be
+   notified before deployment. State the before/after check that proves the
+   migrated hourly volume still means BTC.
 
-1. Under the contract's stated compatibility rule, is this change
-   backward-compatible? Why or why not?
-2. If it ships without a version bump or producer notice, what does the
-   dashboard's traded-volume tile show -- and would the error be obviously
-   wrong, or silently "plausible but wrong"?
-3. Name the two mechanics in `change_policy` (from `lst:sec07-data-contract`)
-   that would need to happen before this change could ship safely.
+Submit the three branch results and the rollout decision. Compare them with
+the Section 7 answer in `companion/exercises/README.md`.
 :::
+
+```reportkit decisionpoint
+title: Check yourself — Predict a unit change at serving
+content: |
+  Question: A publisher renames a BTC quantity field and stores the replacement values in satoshis.
+
+  Predict: What happens to a consumer that switches the field name but keeps its BTC label?
+
+  Answer: It displays a value 100 million times too large. Convert the units and verify the contract before the change ships.
+```
 
 ## Further Learning {#sec07-further-learning}
 
